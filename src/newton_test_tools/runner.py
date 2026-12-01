@@ -8,6 +8,7 @@ import shutil
 import signal
 import subprocess
 import time
+from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 from statistics import fmean
 from typing import Any
@@ -178,34 +179,39 @@ def _read_diagnostic_accuracy(
     coupled = case.get("coupled_summary", False)
     full_conservation = kind == "conservation" and case.get("energy_scope") == "full_trajectory"
     count = repetitions if case.get("paired_passes") or coupled or full_conservation else 1
-    results = []
-    for number in range(1, count + 1):
+
+    def compare_trial(number: int) -> dict[str, Any]:
         candidate = _trial_directory(root, case, "accuracy", "candidate", number, repetitions)
         if kind == "tgv":
             spectrum = _mode_directory(root, case, "accuracy") / "spectrum.gdiag"
-            results.append(compare_tgv(candidate, frames, dt, spectrum))
-            continue
+            return compare_tgv(candidate, frames, dt, spectrum)
         reference = _trial_directory(root, case, "accuracy", "reference", number, repetitions)
         if kind == "conservation":
-            result = compare_conservation(candidate, reference, case, frames, save_event_details=save_event_details)
-        elif kind == "particles":
-            result = compare_particles(
+            return compare_conservation(candidate, reference, case, frames, save_event_details=save_event_details)
+        if kind == "particles":
+            return compare_particles(
                 candidate, reference, frames, scales=particle_error_scales(case),
                 implicit_rows=not aligned_metrics or case.get("implicit_particle_row_ids", False),
                 aligned_metrics=aligned_metrics,
             )
-        else:
-            result = compare_box(
-                candidate,
-                reference,
-                frames,
-                dt,
-                volume=kind == "volume",
-                pressure_grid=coupled,
-                scoring_metrics=scoring_metrics and coupled,
-                aligned_metrics=aligned_metrics and coupled,
-            )
-        results.append(result)
+        return compare_box(
+            candidate,
+            reference,
+            frames,
+            dt,
+            volume=kind == "volume",
+            pressure_grid=coupled,
+            scoring_metrics=scoring_metrics and coupled,
+            aligned_metrics=aligned_metrics and coupled,
+        )
+
+    rounds = range(1, count + 1)
+    if full_conservation and count > 1:
+        # Independent trials read different files. Preserve round order in the report.
+        with ThreadPoolExecutor(max_workers=min(count, 3)) as pool:
+            results = list(pool.map(compare_trial, rounds))
+    else:
+        results = [compare_trial(number) for number in rounds]
     summary = 0
     summary_field = {"particles": "x_F", "tgv": "mean_relative_l2"}.get(kind)
     if summary_field is not None and summary_field in results[0]:

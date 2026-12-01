@@ -22,7 +22,7 @@ def check_overflow(pipeline):
             raise ValueError(f"NovaPhy collision {kind} buffer overflow")
 
 
-def diagnostics(scene, solver_name, runtime):
+def diagnostics(scene, solver_name, runtime, *, reuse_input_pose=False):
     model, contacts, solver = scene.model, scene.contacts, scene.solver
     mass, flags = array(model.body_mass), array(model.body_flags)
     dynamic = (
@@ -44,26 +44,29 @@ def diagnostics(scene, solver_name, runtime):
             velocity_convention="com_world", effective_dof=dof,
         )
 
-    def state_sample(state, **geometry):
-        q, qd = array(state.body_q_array), array(state.body_qd_array)
+    def state_sample(state, q, **geometry):
+        qd = array(state.body_qd_array)
         if not np.isfinite(q).all() or not np.isfinite(qd).all():
             raise ValueError("Nonfinite NovaPhy substep state")
         return dict(body_q=q[dynamic], body_qd=qd[dynamic], **geometry)
 
     def initial():
         return state_sample(
-            scene.state_0, contact_distance_m=np.empty(0, np.float32), normal_compression_N=np.empty(0, np.float32)
+            scene.state_0, array(scene.state_0.body_q_array),
+            contact_distance_m=np.empty(0, np.float32), normal_compression_N=np.empty(0, np.float32),
         )
 
     @contextmanager
     def observe(record):
         original = solver.step
+        previous_state, previous_pose = None, None
         force_buffer = (
             novaphy.DeviceArrayFloat6.zeros(contacts.rigid_contact_max + contacts.soft_contact_max, model.device)
             if solver_name == "mujoco" else None
         )
 
         def monitored(state_in, state_out, control, contact_buffer, dt):
+            nonlocal previous_state, previous_pose
             if contact_buffer is not contacts:
                 raise ValueError("Substep used an unexpected contact buffer")
             check_overflow(scene.collision_pipeline)
@@ -91,25 +94,30 @@ def diagnostics(scene, solver_name, runtime):
                 # Match the distances assembled by the native MuJoCo solver:
                 # geometric radii exclude the authored contact margins.
                 radius0, radius1 = radius0 - margins[first], radius1 - margins[second]
-            distance, point = xpbd_contact_geometry(
-                array(state_in.body_q_array), shape_body, first, second,
-                prefix("point0"), prefix("point1"), normal, radius0, radius1,
-            )
+            input_pose = previous_pose if state_in is previous_state else array(state_in.body_q_array)
+            point0, point1 = prefix("point0"), prefix("point1")
             original(state_in, state_out, control, contact_buffer, dt)
             if solver_name == "xpbd":
                 solver.update_contacts(contacts)
+            elif count:
+                solver.export_contact_forces(contacts, force_buffer)
+            distance, point = xpbd_contact_geometry(
+                input_pose, shape_body, first, second, point0, point1, normal, radius0, radius1,
+            )
+            if solver_name == "xpbd":
                 force = array(contacts.force.prefix(count)).reshape(-1, 6)[:, :3]
                 compression = -np.einsum("ni,ni->n", force, normal)
             else:
-                if count:
-                    solver.export_contact_forces(contacts, force_buffer)
                 force = -array(force_buffer.prefix(count)).reshape(-1, 6)[:, :3]
                 compression = np.einsum("ni,ni->n", force, normal)
             if not all(np.isfinite(x).all() for x in (distance, force, compression)):
                 raise ValueError("Nonfinite NovaPhy substep contact data")
             active = (distance < 0) | (np.linalg.norm(force, axis=1) > 1e-12)
+            output_pose = array(state_out.body_q_array)
+            if reuse_input_pose:
+                previous_state, previous_pose = state_out, output_pose
             record(state_sample(
-                state_out, contact_distance_m=distance[active], normal_compression_N=compression[active],
+                state_out, output_pose, contact_distance_m=distance[active], normal_compression_N=compression[active],
                 contact_world=world[active], shape0=first[active], shape1=second[active],
                 contact_point_m=point[active], contact_normal=normal[active], contact_force_N=force[active],
             ))

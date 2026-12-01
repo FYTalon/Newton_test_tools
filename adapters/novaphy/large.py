@@ -226,7 +226,9 @@ def prepare_trial(request, *, spec, output):
         )
         if accuracy:
             runtime["contact_stage"] = "end_of_substep"
-            capture = diagnostics(scene, case["solver"], runtime)
+            # The swarm swaps its completed state into the next substep.
+            # Policy updates and collision detection do not modify body poses.
+            capture = diagnostics(scene, case["solver"], runtime, reuse_input_pose=isinstance(scene, LargeRobotScene))
 
         def check_final():
             check_overflow(scene.collision_pipeline)
