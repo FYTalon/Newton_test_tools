@@ -2,7 +2,9 @@
 
 from __future__ import annotations
 
+from collections import deque
 from collections.abc import Callable
+from concurrent.futures import Future, ThreadPoolExecutor
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Any, ContextManager
@@ -42,16 +44,34 @@ def record_samples(
 
     def record(sample: Sample) -> None:
         nonlocal index
-        np.savez(directory / f"{index:06d}.npz", **sample)
+        _save_sample(directory / f"{index:06d}.npz", sample)
         index += 1
 
     record(capture.initial())
     if capture.substeps is not None:
-        with capture.substeps(record):
-            for frame in range(1, frames + 1):
-                step()
-                if index != 1 + frame * substeps:
-                    raise ValueError(f"expected {substeps} completed substeps in frame {frame}")
+        # Keep the backlog bounded and give the writer its own snapshots. An
+        # adapter may reuse the input arrays as soon as its callback returns.
+        pending: deque[Future[None]] = deque()
+        with ThreadPoolExecutor(max_workers=1) as writer:
+            def enqueue(sample: Sample) -> None:
+                nonlocal index
+                if len(pending) == 2 or (pending and pending[0].done()):
+                    pending.popleft().result()
+                snapshot = {}
+                for name, value in sample.items():
+                    array = np.asanyarray(value)
+                    snapshot[name] = array.copy(order="F" if array.flags.f_contiguous else "C")
+                path = directory / f"{index:06d}.npz"
+                pending.append(writer.submit(_save_sample, path, snapshot))
+                index += 1
+
+            with capture.substeps(enqueue):
+                for frame in range(1, frames + 1):
+                    step()
+                    if index != 1 + frame * substeps:
+                        raise ValueError(f"expected {substeps} completed substeps in frame {frame}")
+            for write in pending:
+                write.result()
     else:
         assert capture.frame is not None
         for _ in range(frames):
@@ -59,6 +79,10 @@ def record_samples(
             if synchronize is not None:
                 synchronize()
             record(capture.frame())
+
+
+def _save_sample(path: Path, sample: Sample) -> None:
+    np.savez(path, **sample)
 
 
 def load_sample(directory: Path, index: int | None = None) -> Sample:

@@ -18,7 +18,9 @@ _NEWTON_DENOMINATOR_FLOOR = 0.001
 _RATIO_LIMIT = 1.05
 
 
-def _totals(model: Sample, sample: Sample, *, mass_properties: bool = False) -> dict[str, Any]:
+def _totals(
+    model: Sample, sample: Sample, *, mass_properties: bool = False, initial: bool = True
+) -> dict[str, Any]:
     q, qd = (np.asarray(sample[key], dtype=np.float64) for key in ("body_q", "body_qd"))
     mass = model["mass"].astype(np.float64)
     if q.shape != (len(mass), 7) or qd.shape != (len(mass), 6):
@@ -48,19 +50,21 @@ def _totals(model: Sample, sample: Sample, *, mass_properties: bool = False) -> 
         "K": kinetic,
         "U": potential,
         "E": kinetic + potential,
-        "initial_momentum_norm_sum": float(np.linalg.norm(particle_momentum, axis=1).sum()),
     }
+    if initial:
+        totals["initial_momentum_norm_sum"] = float(np.linalg.norm(particle_momentum, axis=1).sum())
     if mass_properties:
         inertia = np.einsum("nij,njk,nlk->il", rotation, model["inertia_body"], rotation, optimize=True)
         second_moment = np.einsum("i,ij,ik->jk", mass, relative, relative)
-        relative_momentum = mass[:, None] * (velocity - momentum / total_mass)
-        com_angular_momentum = np.cross(relative, relative_momentum) + spin
         totals.update(
             total_mass_kg=float(total_mass),
             center_of_mass_m=center.tolist(),
             world_inertia_com_kg_m2=(inertia + np.trace(second_moment) * np.eye(3) - second_moment).tolist(),
-            initial_angular_momentum_norm_sum=float(np.linalg.norm(com_angular_momentum, axis=1).sum()),
         )
+        if initial:
+            relative_momentum = mass[:, None] * (velocity - momentum / total_mass)
+            com_angular_momentum = np.cross(relative, relative_momentum) + spin
+            totals["initial_angular_momentum_norm_sum"] = float(np.linalg.norm(com_angular_momentum, axis=1).sum())
     return totals
 
 
@@ -132,13 +136,16 @@ def _observe_events(
         world, a, b = (sample[key] for key in ("contact_world", "shape0", "shape1"))
         if any(array.shape != distance.shape or np.any(array < 0) for array in (world, a, b)):
             raise ValueError(f"invalid contact identities at substep {index}")
-        pairs = np.column_stack((world, np.minimum(a, b), np.maximum(a, b)))
-        unique, indices = np.unique(pairs, axis=0, return_inverse=True)
-        peak_depth, peak_negative = np.zeros(len(unique)), np.zeros(len(unique))
-        np.maximum.at(peak_depth, indices, -distance)
-        np.maximum.at(peak_negative, indices, -sample["normal_compression_N"])
-        for triple, depth, negative in zip(unique, peak_depth, peak_negative, strict=True):
-            key = tuple(int(value) for value in triple)
+        low, high = np.minimum(a, b), np.maximum(a, b)
+        order = np.lexsort((high, low, world))
+        pairs = np.column_stack((world[order], low[order], high[order]))
+        starts = np.r_[0, 1 + np.flatnonzero(np.any(pairs[1:] != pairs[:-1], axis=1))]
+        peak_depth = np.maximum(0, np.maximum.reduceat(-distance[order], starts))
+        peak_negative = np.maximum(0, np.maximum.reduceat(-sample["normal_compression_N"][order], starts))
+        for triple, depth, negative in zip(
+            pairs[starts].tolist(), peak_depth.tolist(), peak_negative.tolist(), strict=True
+        ):
+            key = tuple(map(int, triple))
             current.add(key)
             start, old_depth, old_negative = active.get(key, (index, 0.0, 0.0))
             active[key] = (start, max(old_depth, float(depth)), max(old_negative, float(negative)))
@@ -166,7 +173,7 @@ def _summarize(
     active_events: dict[tuple[int, int, int], tuple[int, float, float]] = {}
     for index in range(frames * substeps + 1):
         sample = load_sample(folder, index)
-        totals = initial if index == 0 else _totals(model, sample, mass_properties=mass_properties)
+        totals = initial if index == 0 else _totals(model, sample, mass_properties=mass_properties, initial=False)
         distance, normal_force = sample["contact_distance_m"], sample["normal_compression_N"]
         if (
             distance.ndim != 1
