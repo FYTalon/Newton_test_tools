@@ -266,11 +266,14 @@ class TGVScene:
         self.module = import_module(spec["module"])
         dt = case["frame_dt_seconds"] / case["substeps"]
         self.model, self.solver, self.meta = self.module.make_case(
-            "tgv", spec["cells"], spec["reynolds"], collision_model=spec["implementation"],
-            population_storage=spec["storage"], timestep_star=dt,
+            "tgv", spec["cells"], spec["reynolds"], timestep_star=dt,
         )
         self.state, self.out = self.model.state(), self.model.state()
         self.case, self.frames = case, 0
+
+    @property
+    def t_star(self):
+        return self.frames * self.case["substeps"] * self.solver.internal_dt / self.meta["turnover_time_s"]
 
     def step(self):
         self.solver.step(self.state, self.out, None, None, self.case["substeps"] * self.solver.internal_dt)
@@ -294,18 +297,21 @@ def prepare_trial(request, *, spec, output):
     kind, accuracy = spec["metric"], request["mode"] == "accuracy"
     if case.get("metric") != kind or case["world_count"] != 1 or protocol["graph"]:
         raise ValueError("Native fluid trials require the sealed metric, one world and scene graph OFF")
-    dt = 0.01 if kind == "tgv" else 1 / 60
-    expected_substeps = 6 if kind == "tgv" else 2 if kind == "particles" else 1
-    if case["substeps"] != expected_substeps or not math.isclose(case["frame_dt_seconds"], dt, abs_tol=1e-12):
+    expected_substeps = 2 if kind == "particles" else 1
+    if kind != "tgv" and (
+        case["substeps"] != expected_substeps
+        or not math.isclose(case["frame_dt_seconds"], 1 / 60, abs_tol=1e-12)
+    ):
         raise ValueError("Native fluid frame interval or substep count differs from the suite")
     if kind == "tgv":
         if protocol["deterministic"]:
             raise ValueError("Native TGV uses ordinary LBM mode")
         scene = TGVScene(spec, case)
         def sample():
-            return {"energy": scene.energy()}
+            return {"energy": scene.energy(), "t_star": scene.t_star}
         capture = Diagnostic(lambda: dict(grid_size=spec["cells"], reynolds=spec["reynolds"]), sample, frame=sample)
         info = dict(
+            implementation=scene.meta["collision_model"],
             deterministic=False, native_internal_dt=float(scene.solver.internal_dt), scene_settings=scene.meta,
             model_counts=dict(world_count=1, body_count=0, joint_count=0, joint_dof_count=0,
                               particle_count=0, collidable_shape_count=0),
@@ -317,6 +323,7 @@ def prepare_trial(request, *, spec, output):
         yield _trial(request, spec, scene.module, scene.step, capture if accuracy else None, info, finish)
     else:
         with mpm_scene(request, spec, output) as (scene, module, advance, capture, info):
+            info["implementation"] = spec["implementation"]
             info["model_counts"] = counts(scene)
 
             def finish():
@@ -340,7 +347,7 @@ def _trial(request, spec, module, advance, capture, info, finish):
     runtime = dict(
         engine_version=novaphy.version(), example=module.__name__, example_sha256=_sha256(module.__file__),
         adapter_sha256=_sha256(__file__), extension_sha256=_sha256(novaphy._core.__file__),
-        implementation=spec["implementation"], device_uuid=_cuda_device_uuid(0),
+        device_uuid=_cuda_device_uuid(0),
         frame_dt_seconds=case["frame_dt_seconds"], substeps=case["substeps"], world_count=1,
         solver=spec["solver"], collision=case["collision"], graph=False,
         contact_stage=request["protocol"].get("contact_stage"), **info,

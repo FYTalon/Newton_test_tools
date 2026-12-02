@@ -79,9 +79,7 @@
     "solver": "lbm_domain",
     "metric": "tgv",
     "module": "novaphy.demos.lbm_validation.domain_cases",
-    "implementation": "CumulantK17",
     "cells": 256,
-    "reynolds": 1600,
-    "storage": "Float16Residual"
+    "reynolds": 1600
   }
 }
