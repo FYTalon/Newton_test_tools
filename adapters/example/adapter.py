@@ -19,7 +19,6 @@ def prepare_trial(request: dict[str, Any], *, output: Path) -> Iterator[Trial]:
         device=request["gpu_devices"][0],
         graph=settings["graph"],
         deterministic=settings["deterministic"],
-        reference_identity=request.get("reference_identity"),
     ) as scene:
         yield Trial(
             engine="YourEngine",

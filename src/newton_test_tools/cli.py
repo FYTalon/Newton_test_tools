@@ -24,12 +24,13 @@ def _add_case_arguments(parser: argparse.ArgumentParser, *, repeatable: bool = F
 def _parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(prog="newton-test", description=__doc__)
     commands = parser.add_subparsers(dest="command", required=True)
-    execute = commands.add_parser("run", help="Run reference and candidate adapters.")
+    execute = commands.add_parser("run", help="Collect raw trials from one engine.")
     _add_case_arguments(execute, repeatable=True)
     execute.add_argument("--mode", choices=("all", "accuracy", "performance"), default="all")
-    execute.add_argument("--reference", help="Reference adapter command as a single quoted string.")
-    execute.add_argument("--candidate", required=True, help="Candidate adapter command as a single quoted string.")
-    execute.add_argument("--gpu", default="0", help="NVML device index or UUID used by both engines.")
+    engine = execute.add_mutually_exclusive_group(required=True)
+    engine.add_argument("--reference", help="Collect only the Newton reference adapter.")
+    engine.add_argument("--candidate", help="Collect only the participant adapter.")
+    execute.add_argument("--gpu", default="0", help="NVML device index or UUID used by the engine.")
     performance_length = execute.add_mutually_exclusive_group()
     performance_length.add_argument("--duration", type=float, help="Set the wall-clock duration per performance trial.")
     performance_length.add_argument(
@@ -55,10 +56,10 @@ def _parser() -> argparse.ArgumentParser:
     compare.add_argument("--candidate", type=Path, required=True)
     compare.add_argument("--output", type=Path, help="Optional new JSON file for the full accuracy report.")
 
-    report = commands.add_parser("report", help="View the results from a completed run.")
+    report = commands.add_parser("report", help="View a report from a paired comparison archive.")
     report.add_argument("directory", type=Path)
     report.add_argument("--json", action="store_true")
-    check = commands.add_parser("verify", help="Check hashes and recompute a completed report.")
+    check = commands.add_parser("verify", help="Verify a raw capture or recompute an archived comparison.")
     check.add_argument("directory", type=Path)
     scoring = commands.add_parser("score", help="Calculate observation, task and total scores.")
     scoring.add_argument("--input", type=Path, required=True)
@@ -126,7 +127,7 @@ def main(argv: list[str] | None = None) -> int:
             return 0
         if args.command == "verify":
             verify(args.directory)
-            print("Artifacts verified and comparison recomputed.")
+            print("Artifacts verified.")
             return 0
         if args.command == "report":
             path = args.directory / ("report.json" if args.json else "report.md")
@@ -165,16 +166,16 @@ def main(argv: list[str] | None = None) -> int:
             raise ValueError("each --case can appear only once")
         selected = [cases[name] for name in requested_cases]
         plan = {**suite, "modes": modes, "cases": selected, "overrides": overrides}
-        commands = {"candidate": shlex.split(args.candidate)}
-        if any(metric_kind(case) != "tgv" for case in selected):
-            if args.reference is None:
-                raise ValueError("a Newton reference adapter command is required for the selected cases")
-            commands["reference"] = shlex.split(args.reference)
-        if not all(commands.values()):
+        role = "reference" if args.reference is not None else "candidate"
+        command = shlex.split(getattr(args, role))
+        if not command:
             raise ValueError("adapter command must not be empty")
-        result = run(args.output, plan, commands, args.gpu, positive_number(args.timeout, "--timeout"))
-        print(f"Report: {args.output.resolve() / 'report.md'}")
-        return int(any(case.get("performance", {}).get("reasons") for case in result["cases"]))
+        run(
+            args.output, plan, role, command, args.gpu, positive_number(args.timeout, "--timeout"),
+            scene_archive=args.suite.resolve().parent.parent / "examples/newton-scenes.zip",
+        )
+        print(f"Capture: {args.output.resolve()}")
+        return 0
     except (OSError, ValueError, TypeError, KeyError, RuntimeError) as error:
         print(f"newton-test: {error}", file=sys.stderr)
         return 1

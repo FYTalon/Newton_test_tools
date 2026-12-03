@@ -15,13 +15,21 @@
     "solver": "xpbd",
     "module": "novaphy.demos.xpbd.demo_nut_bolt_hydro",
     "class": "NutBoltHydroDemo",
-    "parser": "parser"
+    "parser": "parser",
+    "shape_names_by_body": {
+      "bolt_0_0": "shape_0",
+      "nut_0_0": "shape_1"
+    }
   },
   "basic_pendulum": {
     "solver": "xpbd",
     "module": "novaphy.demos.xpbd.demo_basic_pendulum",
     "class": "Demo",
-    "parser": "create_parser"
+    "parser": "create_parser",
+    "shape_names_by_body": {
+      "body_0": "shape_0",
+      "body_1": "shape_1"
+    }
   },
   "robot_g1": {
     "solver": "mujoco",

@@ -8,10 +8,12 @@ import shutil
 import signal
 import subprocess
 import time
+from collections.abc import Iterator
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 from statistics import fmean
 from typing import Any
+from zipfile import ZipFile
 
 from .accuracy import compare_accuracy
 from .conservation import compare_conservation, summarize_conservation_trials
@@ -20,7 +22,6 @@ from .extended_accuracy import SPECTRUM, compare_box, compare_particles, compare
 from .gpu import sample_gpu_memory, select_timed_memory
 from .monitor import performance_metrics
 from .protocol import (
-    IDENTITY_FORMAT,
     REQUEST_FORMAT,
     RESULT_FORMAT,
     case_protocol,
@@ -142,6 +143,12 @@ def _read_accuracy(root: Path, case: dict[str, Any], protocol: dict[str, Any]) -
     return {**result, "engines": sides}
 
 
+def _diagnostic_count(case: dict[str, Any], frames: int, sample_frames: tuple[int, ...] | None) -> int:
+    if sample_frames is not None:
+        return len(sample_frames)
+    return frames * (case["substeps"] if metric_kind(case) == "conservation" else 1) + 1
+
+
 def _read_diagnostic_accuracy(
     root: Path,
     case: dict[str, Any],
@@ -160,10 +167,7 @@ def _read_diagnostic_accuracy(
         if kind == "tgv" and "sample_dt_star" in protocol
         else None
     )
-    expected = (
-        len(sample_frames) if sample_frames is not None
-        else frames * (case["substeps"] if kind == "conservation" else 1) + 1
-    )
+    expected = _diagnostic_count(case, frames, sample_frames)
     gpu_seen = None
     for role in _roles(case):
         runs = []
@@ -573,93 +577,118 @@ def _run_adapter(command: list[str], request: dict[str, Any], directory: Path, t
         write_json(directory / "gpu-memory.json", select_timed_memory(memory, metrics.get("timing_window")))
 
 
-def run(output: Path, plan: dict[str, Any], commands: dict[str, list[str]], gpu: str, timeout: float) -> dict[str, Any]:
-    """Run the selected case/mode matrix on one GPU, one adapter at a time."""
-
-    output = output.expanduser().resolve()
-    output.mkdir(parents=True, exist_ok=False)
-    plan = {**plan, "comparison_version": 4}
-    write_json(output / "run.json", {**plan, "commands": commands, "gpu": gpu})
-    references: dict[tuple[str, str], tuple[dict[str, Any], dict[str, Any]]] = {}
+def _capture_trials(
+    plan: dict[str, Any], role: str,
+) -> Iterator[tuple[dict[str, Any], str, int, dict[str, Any]]]:
+    seen = {}
     for case in plan["cases"]:
-        kind = metric_kind(case)
-        ref = reference_case(case)
-        roles = _roles(case)
-        protocols = {mode: case_protocol(plan, case, mode) for mode in plan["modes"]}
-        reused_modes: set[str] = set()
-        trials: list[tuple[str, str, int]] = []
-        for mode, protocol in protocols.items():
-            ref_key = (ref["id"], mode)
-            ref_run = (ref, protocol)
-            if ref_key in references:
-                if references[ref_key] != ref_run:
-                    raise ValueError(f"inconsistent configuration for shared reference {ref['id']}")
-                reused_modes.add(mode)
-            if "reference" in roles:
-                references[ref_key] = ref_run
-            if kind == "tgv" and mode == "accuracy":
-                root = _mode_directory(output, case, mode)
-                root.mkdir(parents=True)
-                shutil.copyfile(SPECTRUM, root / "spectrum.gdiag")
+        if role not in _roles(case):
+            continue
+        trial_case = reference_case(case) if role == "reference" else case
+        trials = []
+        for mode in plan["modes"]:
+            protocol = case_protocol(plan, case, mode)
+            key = (trial_case["id"], mode)
+            if key in seen:
+                if seen[key] != (trial_case, protocol):
+                    raise ValueError(f"inconsistent configuration for shared case {key}")
+                continue
+            seen[key] = trial_case, protocol
             repetitions = protocol.get("repetitions", 1)
-            if mode == "accuracy":
-                trials.extend((mode, role, i) for role in roles for i in range(1, repetitions + 1))
-            else:
-                for i in range(1, repetitions + 1):
-                    trials.extend((mode, role, i) for role in (roles if i % 2 else roles[::-1]))
+            trials.extend((trial_case, mode, number, protocol) for number in range(1, repetitions + 1))
         if case.get("paired_passes"):
             trials.sort(key=lambda trial: trial[2])
-        identity = None
-        for mode, role, run_number in trials:
-            if role == "reference" and mode in reused_modes:
-                continue
-            protocol = protocols[mode]
-            repetitions = protocol.get("repetitions", 1)
-            trial_case = ref if role == "reference" else case
-            directory = _trial_directory(output, case, mode, role, run_number, repetitions)
-            request = {
-                "format": REQUEST_FORMAT,
-                "case": trial_case,
-                "mode": mode,
-                "protocol": protocol,
-                "gpu_devices": [gpu],
-                "reference_identity": identity if mode == "accuracy" else None,
-            }
-            if role == "candidate" and kind == "volume":
-                reference_dir = _trial_directory(output, case, mode, "reference", run_number, repetitions)
-                snapshot = reference_dir / "initial_snapshot.npz"
-                if not snapshot.is_file():
-                    raise ValueError("reference did not supply the coupled single-box initial snapshot")
-                request["reference_snapshot"] = str(snapshot)
-            print(f"{case['id']} {mode} {role} ({run_number}/{repetitions})", flush=True)
-            _run_adapter(commands[role], request, directory, timeout)
-            _read_report(directory, trial_case, mode, protocol)
-            if mode == "accuracy" and role == "reference" and run_number == 1 and kind == "rigid":
-                trace = read_json(directory / "trajectory.json")
-                validate_trace(trace, case, protocol["num_frames"])
-                identity = {
-                    "format": IDENTITY_FORMAT,
-                    "bodies": [{key: row[key] for key in ("world", "name")} for row in trace["model"]],
-                    "shapes": trace["shapes"],
-                }
-                write_json(_mode_directory(output, case, mode) / "identity.json", identity)
+        yield from trials
 
-    report = _read_comparison(output, plan, save_event_details=True)
-    write_json(output / "report.json", report)
-    with (output / "report.md").open("x", encoding="utf-8") as file:
-        file.write(_markdown(report))
+
+def _check_capture_trial(directory: Path, case: dict[str, Any], mode: str, protocol: dict[str, Any]) -> None:
+    if mode == "performance":
+        trial = _read_performance_trial(directory, case, protocol)
+        memory = trial["gpu_memory"]
+        if trial["runtime"]["device_uuid"] != memory["device_uuid"]:
+            raise ValueError(f"worker and memory monitor used different GPUs in {directory}")
+        if trial["runtime"]["model_counts"]["world_count"] != case["world_count"]:
+            raise ValueError(f"worker model world count differs from the case in {directory}")
+        return
+    report = _read_report(directory, case, mode, protocol)
+    frames = protocol["num_frames"]
+    if report["metrics"]["completed_frames"] != frames:
+        raise ValueError(f"incomplete accuracy trial in {directory}")
+    kind = metric_kind(case)
+    if kind == "rigid":
+        validate_trace(read_json(directory / "trajectory.json"), case, frames)
+        return
+    sample_frames = (tgv_sample_frames(frames, case["frame_dt_seconds"], protocol["sample_dt_star"])
+                     if kind == "tgv" and "sample_dt_star" in protocol else None)
+    count = _diagnostic_count(case, frames, sample_frames)
+    samples = {path.name for path in (directory / "samples").glob("*.npz") if path.is_file()}
+    if not (directory / "model.npz").is_file() or samples != {f"{i:06d}.npz" for i in range(count)}:
+        raise ValueError(f"incomplete diagnostic capture in {directory}")
+
+
+def _capture_request(plan: dict[str, Any], case: dict[str, Any], mode: str, protocol: dict[str, Any]) -> dict[str, Any]:
+    request = {"format": REQUEST_FORMAT, "case": case, "mode": mode, "protocol": protocol, "gpu_devices": [plan["gpu"]]}
+    if metric_kind(case) == "volume" and "reference_snapshot" in plan:
+        request["reference_snapshot"] = plan["reference_snapshot"]
+    return request
+
+
+def run(
+    output: Path, plan: dict[str, Any], role: str, command: list[str], gpu: str, timeout: float, *, scene_archive: Path,
+) -> None:
+    """Collect the selected engine's trials."""
+    trials = list(_capture_trials(plan, role))
+    if not trials:
+        raise ValueError(f"the selected cases have no {role} trials")
+    output = output.expanduser().resolve()
+    output.mkdir(parents=True, exist_ok=False)
+    plan = {**plan, "capture_role": role, "commands": {role: command}, "gpu": gpu}
+    if any(metric_kind(case) == "volume" for case, _, _, _ in trials):
+        snapshot = output / "sealed_initial_state.npz"
+        member = "newton/assets/datasets/coupled_water_cube/initial_state.npz"
+        with ZipFile(scene_archive) as archive:
+            with archive.open(member) as src, snapshot.open("xb") as dst:
+                shutil.copyfileobj(src, dst)
+        plan["reference_snapshot"] = str(snapshot)
+    write_json(output / "run.json", plan)
+    for case, mode, number, protocol in trials:
+        repetitions = protocol.get("repetitions", 1)
+        directory = _trial_directory(output, case, mode, role, number, repetitions)
+        request = _capture_request(plan, case, mode, protocol)
+        if mode == "accuracy" and metric_kind(case) == "tgv" and number == 1:
+            root = _mode_directory(output, case, mode)
+            root.mkdir(parents=True)
+            shutil.copyfile(SPECTRUM, root / "spectrum.gdiag")
+        print(f"{case['id']} {mode} {role} ({number}/{repetitions})", flush=True)
+        _run_adapter(command, request, directory, timeout)
+        _check_capture_trial(directory, case, mode, protocol)
     write_json(output / "hashes.json", _file_hashes(output))
-    return report
 
 
 def verify(output: Path) -> None:
-    """Check saved files and reproduce the report without running an engine."""
+    """Check raw captures or reproduce an archived paired report offline."""
 
     if read_json(output / "hashes.json") != _file_hashes(output):
         raise ValueError("run artifacts differ from hashes.json")
     plan = load_suite(output / "run.json")
     if not plan["modes"] or any(mode not in ("accuracy", "performance") for mode in plan["modes"]):
         raise ValueError("saved run has invalid modes")
+    if "capture_role" in plan:
+        role = plan["capture_role"]
+        if role not in ("reference", "candidate") or set(plan["commands"]) != {role}:
+            raise ValueError("invalid capture role or command")
+        trials = list(_capture_trials(plan, role))
+        if not trials:
+            raise ValueError(f"the saved run has no {role} trials")
+        for case, mode, number, protocol in trials:
+            directory = _trial_directory(output, case, mode, role, number, protocol.get("repetitions", 1))
+            if mode == "accuracy" and metric_kind(case) == "tgv":
+                if not (_mode_directory(output, case, mode) / "spectrum.gdiag").is_file():
+                    raise ValueError("the recorded TGV spectrum is missing")
+            if read_json(directory / "request.json") != _capture_request(plan, case, mode, protocol):
+                raise ValueError(f"saved worker request differs from run.json in {directory}")
+            _check_capture_trial(directory, case, mode, protocol)
+        return
     expected = read_json(output / "report.json")
     # The original fixed-frame release used v1 with a per-trial mean duration.
     legacy_frame_summary = (

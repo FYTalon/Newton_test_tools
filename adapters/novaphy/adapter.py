@@ -210,8 +210,6 @@ def prepare_trial(request: dict[str, Any], *, output: Path) -> Iterator[Trial]:
         return
     is_robot = solver_name == "mujoco"
     accuracy = request["mode"] == "accuracy"
-    if accuracy and request.get("reference_identity") is None:
-        raise ValueError(f"NovaPhy {case_id} accuracy requires Newton reference_identity")
     frames = settings["num_frames"] + (0 if accuracy else settings["warmup_frames"])
     context = (
         nullcontext(_create_robot(case, settings, frames, spec))
@@ -259,8 +257,7 @@ def prepare_trial(request: dict[str, Any], *, output: Path) -> Iterator[Trial]:
         if accuracy:
             runtime["contact_stage"] = "end_of_frame"
             reader = RigidReader(
-                scene, request["reference_identity"], shape_flags, mujoco=is_robot,
-                shape_aliases={},
+                scene, shape_flags, mujoco=is_robot, shape_names_by_body=spec.get("shape_names_by_body", {}),
             )
         yield Trial(
             engine="NovaPhy",

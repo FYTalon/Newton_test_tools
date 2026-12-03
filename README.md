@@ -2,7 +2,7 @@
 
 ## 1. 工具说明
 
-`newton-test` 统一运行参考引擎和参评引擎。Python 适配器用已有 example 初始化场景，并提供步进、同步和读数接口。公用工具加载适配器、执行精度和性能流程、计算误差、汇总 FPS 和峰值显存，以及复核保存的结果。两端可以使用各自的运行环境和编程语言。
+`newton-test run` 每次采集一个引擎。Newton 和各参评引擎分别在自己的环境运行，分别交付轨迹、计时、显存采样和运行配置。比赛方取得各端数据后可以独立核对和评分。
 
 任务 1—3 覆盖 11 个物理场景；流固耦合的两个版本分别运行，共 12 组。下表列出[常规清单](cases/regular6.json)和[扩展清单](cases/extended.json)中的运行参数：
 
@@ -43,36 +43,26 @@
 
 [任务 1—3 评分标准](docs/scoring.md)给出指标、计算公式与分值。Newton 场景脚本及资产位于 [场景包](examples/newton-scenes.zip)，解压后可查看和运行。
 
-## 2. Newton 自检
+## 2. 在 Newton 环境采集参考数据
 
-以下命令使用 Linux、NVIDIA GPU、Git 和 `uv`。从空目录检出本工具和官方 Newton 1.6.0。工具与 Newton 参考适配器共用工具目录下的 `.venv`。
+进入本版本的工具根目录，在已装好 Newton 1.6.0、封存场景和评测器依赖的环境中逐行执行。以下命令使用当前环境的 Python，直接加载本目录下的评测器源码。Newton 环境和场景的准备见[参考适配器说明](adapters/newton/README.md)。
 
-```sh
-git clone https://github.com/FYTalon/Newton_test_tools.git
-cd Newton_test_tools
+```bash
+export PYTHONPATH="$PWD/src${PYTHONPATH:+:$PYTHONPATH}"
+python -m newton_test_tools run --suite cases/regular6.json \
+  --reference "python -m newton_test_tools worker --adapter adapters/newton/adapter.py" \
+  --output runs/newton/regular
+python -m newton_test_tools verify runs/newton/regular
 
-NEWTON_SRC="$PWD/newton-v1.6.0"
-git clone --depth 1 --branch v1.6.0 https://github.com/newton-physics/newton.git "$NEWTON_SRC"
-uv sync --locked --python 3.11
-uv pip install --python .venv/bin/python \
-  -e "$NEWTON_SRC" -r adapters/newton/requirements.txt
+python -m newton_test_tools run --suite cases/extended.json \
+  --reference "python -m newton_test_tools worker --adapter adapters/newton/adapter.py" \
+  --output runs/newton/extended
+python -m newton_test_tools verify runs/newton/extended
+
+tar -czf newton-data.tar.gz -C runs newton
 ```
 
-先用 Newton 对 Newton 跑一次 `basic_shapes`。首次运行会按 Newton example 的配置获取资产。
-
-```sh
-NEWTON_ADAPTER=".venv/bin/python -m newton_test_tools worker --adapter adapters/newton/adapter.py"
-
-uv run --no-sync newton-test run --suite cases/regular6.json --case basic_shapes \
-  --reference "$NEWTON_ADAPTER" --candidate "$NEWTON_ADAPTER" \
-  --repetitions 1 --performance-repetitions 1 \
-  --output runs/newton-smoke
-
-uv run --no-sync newton-test report runs/newton-smoke
-uv run --no-sync newton-test verify runs/newton-smoke
-```
-
-自检会生成两端轨迹、计时和显存记录。`verify` 会检查文件哈希并重算报告。Newton 版本、资产来源和 Hydro 补丁说明见[参考适配器文档](adapters/newton/README.md)。
+Newton 的扩展清单采集两项十万自由度、溃坝和流固耦合。流固耦合 V1 和 V2 共用一次参考场景配置，运行次数遵循清单。TG 涡采用随工具分发的公开谱参考。
 
 ## 3. 写适配器（adapter）
 
@@ -80,7 +70,7 @@ uv run --no-sync newton-test verify runs/newton-smoke
 
 Python 适配器实现 `prepare_trial(request, *, output)`，进入上下文时初始化场景并交出一个 `Trial`，退出时释放资源。可复制模板并接入自己的场景工厂。工具的 `worker` 读取请求、导入适配器并运行 `Trial`。[Python 适配器模板](adapters/example/adapter.py)
 
-用请求里的 `case.id` 选择已有 example，按 `case` 读取求解器和物理配置。在构造场景前应用 `protocol.deterministic` 和 `protocol.graph`，并按 `gpu_devices` 选择设备。精度模式下，用 `reference_identity` 将本地刚体和形状编号映射到 Newton 的 `(world, name)` 标识。
+用请求里的 `case.id` 选择已有 example，按 `case` 读取求解器和物理配置。在构造场景前应用 `protocol.deterministic` 和 `protocol.graph`，并按 `gpu_devices` 选择设备。精度模式下，适配器根据自身场景和公开的名称映射生成稳定的 `(world, name)` 标识。
 
 | `Trial` 字段 | 提供的能力 |
 | --- | --- |
@@ -94,71 +84,62 @@ Python 适配器实现 `prepare_trial(request, *, output)`，进入上下文时�
 
 ## 4. 接入自己的引擎测试
 
-在本工具根目录把候选命令指向自己的引擎。将下面的 Python 路径和适配器模块名换成自己的。模块须能从该环境导入，`--adapter` 也接受 Python 文件路径。
+在另一台机器或另一个终端进入同一版本的工具根目录，激活已经能运行本方引擎的环境。以下是 NovaPhy 的完整采集命令，所有输入来自本方环境和随工具发布的场景文件。
 
-```sh
-ENGINE_PY=/path/to/engine/.venv/bin/python
-uv pip install --python "$ENGINE_PY" -e .
-CANDIDATE_ADAPTER="'$ENGINE_PY' -m newton_test_tools worker --adapter your_engine.benchmark_adapter"
-NEWTON_ADAPTER=".venv/bin/python -m newton_test_tools worker --adapter adapters/newton/adapter.py"
+```bash
+export PYTHONPATH="$PWD/src${PYTHONPATH:+:$PYTHONPATH}"
+python -m newton_test_tools run --suite cases/regular6.json \
+  --candidate "python -m newton_test_tools worker --adapter adapters/novaphy/adapter.py" \
+  --output runs/novaphy/regular
+python -m newton_test_tools verify runs/novaphy/regular
+
+python -m newton_test_tools run --suite cases/novaphy_extended.json \
+  --candidate "python -m newton_test_tools worker --adapter adapters/novaphy/adapter.py" \
+  --output runs/novaphy/extended
+python -m newton_test_tools verify runs/novaphy/extended
+
+tar -czf novaphy-data.tar.gz -C runs novaphy
 ```
 
-已有独立入口时，可将 `CANDIDATE_ADAPTER` 设为其完整命令，例如 `/path/to/engine/bin/benchmark_adapter`。运行器会追加本次试验的请求和输出参数。先检查适配器的状态和形状映射，再运行完整评测清单。
+### WanPhys 独立采集
 
-候选端的 Python 环境、适配器入口和场景清单按对应引擎的接入说明配置：[WanPhys](adapters/wanphys/README.md) · [NovaPhy](adapters/novaphy/README.md)。
+在 WanPhys 环境中进入本工具根目录，运行常规和扩展清单。
 
-```sh
-uv run --no-sync newton-test run --suite cases/regular6.json --case basic_shapes \
-  --reference "$NEWTON_ADAPTER" --candidate "$CANDIDATE_ADAPTER" \
-  --repetitions 1 --performance-repetitions 1 \
-  --output runs/candidate-smoke
+```bash
+export PYTHONPATH="$PWD/src${PYTHONPATH:+:$PYTHONPATH}"
+python -m newton_test_tools run --suite cases/regular6.json \
+  --candidate "python -m newton_test_tools worker --adapter adapters/wanphys/adapter.py" \
+  --output runs/wanphys/regular
+python -m newton_test_tools verify runs/wanphys/regular
 
-uv run --no-sync newton-test verify runs/candidate-smoke
+python -m newton_test_tools run --suite cases/extended.json \
+  --candidate "python -m newton_test_tools worker --adapter adapters/wanphys/adapter.py" \
+  --output runs/wanphys/extended
+python -m newton_test_tools verify runs/wanphys/extended
+
+tar -czf wanphys-data.tar.gz -C runs wanphys
 ```
 
-首次运行含 `nut_bolt_hydro` 的正式精度前，对上面检出的 Newton 应用随附补丁。正式命令使用清单规定的帧数和重复次数。[Hydro 补丁说明](adapters/newton/README.md#20-world-hydro-的确定性参考)
+正式运行使用清单规定的步长、帧数和轮次。单独运行某项时加 `--case 场景ID` 并指定一个新输出目录。只检查接入时可附加 `--frames 5 --repetitions 1 --performance-frames 150 --performance-repetitions 1`。多卡机器可将 `CUDA_VISIBLE_DEVICES` 设为目标 GPU 的 UUID，并在 `run` 命令中传 `--gpu "$CUDA_VISIBLE_DEVICES"`。各端应使用约定的同型号设备和设置。
 
-```sh
-git -C newton-v1.6.0 apply --check "$PWD/adapters/newton/hydro-v1.6.0.patch"
-git -C newton-v1.6.0 apply "$PWD/adapters/newton/hydro-v1.6.0.patch"
+### 交付哪些文件
 
-uv run --no-sync newton-test run --suite cases/regular6.json --mode all \
-  --reference "$NEWTON_ADAPTER" --candidate "$CANDIDATE_ADAPTER" \
-  --output runs/regular6
+每端可直接交付上面对应的压缩包。每个采集目录内的文件如下。
 
-uv run --no-sync newton-test report runs/regular6
-uv run --no-sync newton-test verify runs/regular6
-```
+| 文件 | 内容 |
+| --- | --- |
+| `run.json` | 引擎角色、启动命令、GPU、场景清单、实际使用的模式和覆盖参数 |
+| `hashes.json` | 成功完成采集后生成的逐文件 SHA-256 清单。解包后可再次运行 `verify` |
+| `cases/<场景>/<模式>/<角色>/` | 各轮的 `request.json`、`worker.log` 和 `report.json`。精度轮或多轮性能使用 `run-N/` 子目录 |
+| `trajectory.json` | 常规刚体模型、形状标识、初态、逐帧轨迹和接触对 |
+| `model.npz`、`samples/*.npz` | 扩展场景模型及按清单采集的帧或物理子步。TG 涡精度目录另含固定谱文件 |
+| `gpu-memory.json` | 每轮性能的 NVML 进程显存采样、计时窗口及峰值。计时帧数和实际耗时在同轮的 `report.json` |
 
-每次指定新的输出目录。可重复传 `--case` 选择多个场景，可用 `--mode accuracy` 或 `--mode performance` 单独运行。默认监测 NVML 物理设备 0，`--gpu` 可传索引或 GPU UUID。Newton 适配器使用 `cuda:0`。有多张卡时，可用 `CUDA_VISIBLE_DEVICES` 让所选 GPU 成为两端进程内的 `cuda:0`。
+`run` 在终端显示进度和目录。每一端完成后即可独立校验和打包。比赛方取得两份数据后，可用 `compare` 对常规刚体的两份 `trajectory.json` 作离线比较。
 
-常规六例默认每轮计时 500 帧，可用 `--performance-frames` 覆盖帧数。使用支持时长计时的适配器时，也可改用 `--duration`；仅支持固定帧数的适配器使用 `--performance-frames`。
+### 扩展场景采样与指标口径
 
-输出目录的 `report.md` 汇总结果，`report.json` 保留逐帧误差和性能明细，`run.json` 记录实际测试配置。两端的请求、轨迹、显存采样和日志可在 `cases/<场景>/<模式>/` 下查到。
-
-可以用已有轨迹离线复算精度：
-
-```sh
-uv run --no-sync newton-test compare --suite cases/regular6.json --case basic_shapes \
-  --reference runs/newton-smoke/cases/basic_shapes/accuracy/reference/run-1/trajectory.json \
-  --candidate runs/newton-smoke/cases/basic_shapes/accuracy/candidate/run-1/trajectory.json
-```
-
-### 运行扩展场景
-
-扩展套件走同一个 `newton-test run` 和适配器入口。参考引擎环境须装有封存的扩展场景文件。[参考适配器](adapters/newton/README.md)
-
-下面的命令运行两个流固耦合版本。
-
-```sh
-uv run --no-sync newton-test run --suite cases/extended.json \
-  --case implicit_mpm_water_dam_single_box --case fluid_grid_mpm_single_box \
-  --reference "$NEWTON_ADAPTER" --candidate "$CANDIDATE_ADAPTER" \
-  --output runs/coupled-mpm
-uv run --no-sync newton-test verify runs/coupled-mpm
-```
-
-| 场景 ID | 正式精度采集 | 输出指标 |
+| 场景 ID | 正式精度采集 | 比赛方可核算的指标 |
 | --- | --- | --- |
 | `basic_shapes_100k` | 500 帧 × 5 子步，3 次 | 全程最大归一化总线动量变化和机械能偏差、实际穿透点平均深度、负法向力峰值及自由度；各端三次指标取均值后计算比值 |
 | `anymal_c_walk_100k` | 500 帧 × 4 子步，3 次 | 同样四项全程指标，各端三次指标取均值后计算比值 |
@@ -171,4 +152,4 @@ uv run --no-sync newton-test verify runs/coupled-mpm
 
 两个十万自由度场景精度运行三次，各端指标取均值后计算比值；其余场景精度运行一次。纯溃坝和 TG 涡关闭确定性；流固耦合开启确定性。性能关闭确定性，从初态启动三次独立计时试次；逐帧读取和落盘在精度试次内完成。流固耦合两种实现共用 Newton 参考，各版本分别汇总三次 FPS 和三次峰值显存，再对两个版本的汇总值取算术平均，与 Newton 比较。TG 涡可单独运行，FPS 比与显存比分母分别为 30 FPS 和 6144 MiB。
 
-在 `cases/extended.json` 的纯溃坝条目中，可分别设置 `particle_error_scales.position_m` 和 `particle_error_scales.linear_velocity_mps`。省略时，两项分别按 m 和 m/s 取场景最短边对应的数值，当前为 1。报告保留本次完整精度轨迹和每次性能测量。粒子有显式 ID 时按 ID 对齐。两端均无 ID 时，仅在案例显式配置 implicit_particle_row_ids 后按行比较。扩展精度数据格式见[适配器协议](docs/adapter.md#扩展场景采集)。
+在 `cases/extended.json` 的纯溃坝条目中，可分别设置 `particle_error_scales.position_m` 和 `particle_error_scales.linear_velocity_mps`。省略时，两项分别按 m 和 m/s 取场景最短边对应的数值，当前为 1。每个引擎的采集目录保留完整精度轨迹和每次性能测量。粒子有显式 ID 时按 ID 对齐。两端均无 ID 时，仅在案例显式配置 implicit_particle_row_ids 后按行比较。扩展精度数据格式见[适配器协议](docs/adapter.md#扩展场景采集)。

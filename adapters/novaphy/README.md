@@ -8,7 +8,7 @@
 /path/to/candidate --request /path/to/request.json --output /path/to/output
 ```
 
-`--request` 指定评测器生成的 JSON 请求，包含场景、测试模式、帧数、子步数、运行开关及参考标识。
+`--request` 指定评测器生成的 JSON 请求，包含场景、测试模式、帧数、子步数、运行开关及设备选择。
 `--output` 指定本轮结果目录。程序成功完成时返回 0；配置不支持、步进不完整、数据无效或缓冲溢出时返回非零。
 
 使用 `--candidate` 提供候选程序命令时，评测器会自动追加这两个参数。程序需要的运行库和场景资产应随交付包提供。
@@ -35,15 +35,14 @@
 在可导入 NovaPhy 及所需场景和资产的环境中执行。
 
 ```sh
-CANDIDATE_COMMAND=/path/to/candidate
-REFERENCE_COMMAND=/path/to/reference
+CANDIDATE_COMMAND="python -m newton_test_tools worker --adapter adapters/novaphy/adapter.py"
 
 newton-test run --suite cases/regular6.json \
-  --candidate "$CANDIDATE_COMMAND" --reference "$REFERENCE_COMMAND" \
+  --candidate "$CANDIDATE_COMMAND" \
   --mode all --output runs/regular
 
 newton-test run --suite cases/novaphy_extended.json \
-  --candidate "$CANDIDATE_COMMAND" --reference "$REFERENCE_COMMAND" \
+  --candidate "$CANDIDATE_COMMAND" \
   --mode all --output runs/extended
 
 newton-test verify runs/regular

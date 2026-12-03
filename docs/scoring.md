@@ -159,7 +159,7 @@ S_TG = 0                                 E >= 0.40
 
 ## 计算命令与输入
 
-从评测结果目录读取数据：
+现场单端采集完成后，向比赛方提交完整的原始数据目录。下列 `score-reports` 命令读取已有的配对比较报告。
 
 ```sh
 newton-test score-reports --team team_a runs/team-a-regular --team team_a runs/team-a-extended \
