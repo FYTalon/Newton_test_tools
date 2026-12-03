@@ -45,12 +45,16 @@
 
 准备 Linux CUDA 离线构建依赖时，先进入 `offline_deps/`，再执行该目录中的下载命令。[离线依赖下载与安装](offline_deps/README.md)
 
+WanPhys 候选端使用[联网构建、环境迁移及测试 Bash 接入说明](offline_deps/wanphys/README.md)。一条构建命令生成可迁移的虚拟环境与压缩包；搬到断网机器后绑定机构工具目录即可，不依赖登录终端的 export。引擎代码和资产由引擎方单独提供。
+
+本仓库也提供绝对路径入口 `python /工具路径/run.py ...`，支持 `-I`，固定当前工具源码和子进程入口，避免调用到 pip 中的旧版。先激活正确的引擎环境，或直接指定该环境的 Python 绝对路径。
+
 ## 2. 在 Newton 环境采集参考数据
 
 激活现场 Newton 1.6.0 环境，进入评测器仓库根目录，执行：
 
 ```bash
-PYTHONPATH="src${PYTHONPATH:+:$PYTHONPATH}" python -m newton_test_tools run --engine newton
+python run.py run --engine newton
 ```
 
 同一条命令依次采集任务一常规场景、任务二和三的扩展场景，输出至 `runs/newton/regular/` 和 `runs/newton/extended/`。参考适配器在每轮初始化时自动展开随仓库发布的场景脚本、资产和辅助模块。1-3 精度轮的 Newton 核心配置见[参考适配器说明](adapters/newton/README.md#20-world-hydro-的确定性参考)。
@@ -80,7 +84,7 @@ Python 适配器实现 `prepare_trial(request, *, output)`，进入上下文时�
 进入同一版评测器仓库根目录，在 NovaPhy 环境运行：
 
 ```bash
-PYTHONPATH="src${PYTHONPATH:+:$PYTHONPATH}" python -m newton_test_tools run --engine novaphy
+python run.py run --engine novaphy
 ```
 
 ### WanPhys 独立采集
@@ -88,7 +92,7 @@ PYTHONPATH="src${PYTHONPATH:+:$PYTHONPATH}" python -m newton_test_tools run --en
 在 WanPhys 环境从评测器仓库根目录运行：
 
 ```bash
-PYTHONPATH="src${PYTHONPATH:+:$PYTHONPATH}" python -m newton_test_tools run --engine wanphys
+python run.py run --engine wanphys
 ```
 
 三端分别写入 `runs/<引擎名>/{regular,extended}/`。指定 `--output 新目录` 可开始另一批。校验时分别对 `regular`、`extended` 调用 `verify`。使用 `--suite` 时只采集该清单，直接写入指定输出目录。自定义 worker 仍可用 `--reference` 或 `--candidate` 搭配 `--suite` 和 `--output`。

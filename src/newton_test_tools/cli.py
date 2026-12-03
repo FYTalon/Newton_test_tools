@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import argparse
 import json
+import os
 import shlex
 import sys
 from pathlib import Path
@@ -78,6 +79,9 @@ def _collect(args: argparse.Namespace) -> None:
         role = "reference" if args.engine == "newton" else "candidate"
         adapter = (Path("adapters") / args.engine / "adapter.py").resolve()
         command = [sys.executable, "-m", "newton_test_tools", "worker", "--adapter", str(adapter)]
+        launcher = Path(os.environ.get("NEWTON_TEST_TOOLS_ROOT", Path.cwd())) / "run.py"
+        if launcher.is_file():
+            command = [sys.executable, "-I", str(launcher), "worker", "--adapter", str(adapter)]
         output = args.output or Path("runs") / args.engine
     else:
         if args.suite is None or args.output is None:
