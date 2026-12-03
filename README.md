@@ -45,7 +45,7 @@
 
 两方的离线环境分别放在 `offline_deps/novaphy/` 和 `offline_deps/wanphys/`，从对应操作说明开始准备。[离线环境准备](offline_deps/README.md)
 
-WanPhys 候选端使用[联网构建、环境迁移及测试 Bash 接入说明](offline_deps/wanphys/README.md)。一条构建命令生成可迁移的虚拟环境与压缩包；搬到断网机器后绑定机构工具目录即可，不依赖登录终端的 export。引擎代码和资产由引擎方单独提供。
+WanPhys 候选端使用[环境迁移、现场编译及测试 Bash 接入说明](offline_deps/wanphys/README.md)。联网阶段只准备可迁移的依赖环境；源码和资产单独交付，到断网机器后运行配置脚本现场编译并绑定路径，不依赖登录终端的 export。
 
 本仓库也提供绝对路径入口 `python /工具路径/run.py ...`，支持 `-I`，固定当前工具源码和子进程入口，避免调用到 pip 中的旧版。先激活正确的引擎环境，或直接指定该环境的 Python 绝对路径。
 

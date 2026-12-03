@@ -1,4 +1,4 @@
-"""Build, relocate and operate a self-contained WanPhys evaluation environment."""
+"""Prepare a runtime environment online; configure and compile engine sources onsite."""
 
 from __future__ import annotations
 
@@ -24,8 +24,8 @@ from pathlib import Path
 from urllib.request import urlopen
 
 SCRIPT: Path = Path(__file__).resolve()
-FORMAT: str = "wanphys-eval-environment-v1"
-PAYLOAD_FORMAT: str = "sim-bench-engine-runtime-v1"
+FORMAT: str = "wanphys-eval-environment-v2"
+PAYLOAD_FORMAT: str = "sim-bench-engine-source-v1"
 EXCLUDED: set[str] = {".git", ".venv", "__pycache__", ".ruff_cache", "downloads", "runs", "outputs"}
 
 
@@ -138,29 +138,6 @@ def fetch(row: dict, directory: Path, offline: bool) -> None:
             candidate.unlink(missing_ok=True)
 
 
-def copy_tools(source: Path, destination: Path) -> None:
-    if not (source / "run.py").is_file() or not (source / "src/newton_test_tools/cli.py").is_file():
-        raise ValueError(f"Not a current Newton_test_tools checkout: {source}")
-    destination.mkdir()
-    for name in (
-        "src",
-        "adapters",
-        "cases",
-        "docs",
-        "examples",
-        "offline_deps",
-        "README.md",
-        "LICENSE",
-        "pyproject.toml",
-        "run.py",
-    ):
-        path = source / name
-        if path.is_dir():
-            shutil.copytree(path, destination / name, ignore=shutil.ignore_patterns(*EXCLUDED, "*.tar", "*.tar.gz"))
-        elif path.is_file():
-            shutil.copy2(path, destination / name)
-
-
 def submission_manifest(root: Path) -> Path:
     if (root / "runtime.json").is_file():
         return root / "runtime.json"
@@ -216,18 +193,7 @@ def bootstrap(prefix: Path | None = None) -> tuple[Path, Path, dict] | None:
     state = read_json(state_file)
     if state["format"] != FORMAT:
         raise ValueError("Unsupported environment format")
-    manifest = child(prefix, state["submission_manifest"])
-    root, config = manifest.parent, read_json(manifest)
-    tools = Path(state.get("tools_root", "tools"))
-    tools = tools if tools.is_absolute() else prefix / tools
-    if not (tools / "src/newton_test_tools/cli.py").is_file():
-        raise ValueError("Tool directory moved; run the environment's run.py bind --tools-root NEW_PATH")
-    paths = [str(tools / "src"), str(tools), str(prefix / "bindings")]
-    sys.path[:0] = [path for path in paths if path not in sys.path]
     os.environ.update(
-        NEWTON_TEST_TOOLS_ROOT=str(tools),
-        PYTHONPATH=os.pathsep.join(paths),
-        WANPHYS_ASSET_PATH=str(child(root, config["asset_path"])),
         XDG_CACHE_HOME=str(prefix / "cache"),
         WARP_CACHE_PATH=str(prefix / "cache/warp"),
         CUDA_CACHE_PATH=str(prefix / "cache/cuda"),
@@ -237,15 +203,37 @@ def bootstrap(prefix: Path | None = None) -> tuple[Path, Path, dict] | None:
         OPENBLAS_NUM_THREADS="1",
     )
     os.environ["PATH"] = str(prefix / "bin") + os.pathsep + os.environ.get("PATH", "/usr/bin:/bin")
-    for key, value in config.get("environment", {}).items():
+    if not state.get("configured"):
+        return None
+    manifest = (prefix / state["submission_manifest"]).resolve()
+    root, config = manifest.parent, read_json(manifest)
+    native_manifest = child(prefix, state["native_manifest"])
+    native = read_json(native_manifest)
+    tools = Path(state["tools_root"])
+    tools = tools if tools.is_absolute() else prefix / tools
+    if not (tools / "src/newton_test_tools/cli.py").is_file():
+        raise ValueError("Tool directory moved; run the environment's run.py bind --tools-root NEW_PATH")
+    paths = [str(tools / "src"), str(tools), str(prefix / "bindings")]
+    sys.path[:0] = [path for path in paths if path not in sys.path]
+    os.environ.update(
+        NEWTON_TEST_TOOLS_ROOT=str(tools),
+        PYTHONPATH=os.pathsep.join(paths),
+        WANPHYS_ASSET_PATH=str(child(root, config["asset_path"])),
+    )
+    for key, value in native.get("environment", {}).items():
         if key in {"PATH", "PYTHONPATH", "PYTHONHOME", "VIRTUAL_ENV", "NEWTON_TEST_TOOLS_ROOT"}:
             raise ValueError(f"Reserved runtime environment key: {key}")
-        os.environ[key] = str(value).replace("${SUBMISSION}", str(root)).replace("${CACHE}", str(prefix / "cache"))
+        os.environ[key] = (
+            str(value)
+            .replace("${SUBMISSION}", str(root))
+            .replace("${BUILD}", str(native_manifest.parent))
+            .replace("${CACHE}", str(prefix / "cache"))
+        )
     tag = f"cp{sys.version_info.major}{sys.version_info.minor}"
-    for item in config.get("cache_files", []):
+    for item in native.get("cache_files", []):
         if item.get("python_tag", tag) != tag:
             raise ValueError("The engine's native extension needs a matching Python ABI")
-        source = child(root, item["source"])
+        source = child(native_manifest.parent, item["source"])
         destination = child(prefix / "cache", item["destination"])
         if not destination.exists():
             if sha256(source) != item["sha256"]:
@@ -256,7 +244,8 @@ def bootstrap(prefix: Path | None = None) -> tuple[Path, Path, dict] | None:
 
 
 def check(prefix: Path, gpu: bool) -> dict:
-    _, tools, _ = bootstrap(prefix)
+    configured = bootstrap(prefix)
+    tools = configured[1] if configured is not None else None
     versions = {}
     for row in load_inputs(prefix / "dependencies.tsv"):
         if not row["filename"].endswith(".whl"):
@@ -266,10 +255,13 @@ def check(prefix: Path, gpu: bool) -> dict:
             raise ValueError(f"{row['name']}: expected {row['version']}, observed {actual}")
         versions[row["name"]] = actual
     modules = {}
-    for name in ("wanphys", "newton_test_tools", "warp", "warp_nn", "mujoco", "mujoco_warp", "pxr.Usd", "onnx"):
+    names = ("warp", "warp_nn", "mujoco", "mujoco_warp", "pxr.Usd", "onnx", "pybind11", "cmake", "ninja")
+    if configured is not None:
+        names += ("wanphys", "newton_test_tools")
+    for name in names:
         module = importlib.import_module(name)
         modules[name] = str(module.__file__)
-    if not Path(modules["newton_test_tools"]).resolve().is_relative_to(tools.resolve()):
+    if tools is not None and not Path(modules["newton_test_tools"]).resolve().is_relative_to(tools.resolve()):
         raise ValueError("An older installed evaluator shadowed the selected checkout")
     import warp as wp
 
@@ -287,7 +279,8 @@ def check(prefix: Path, gpu: bool) -> dict:
         "python": sys.version,
         "executable": sys.executable,
         "prefix": str(prefix),
-        "tools_root": str(tools),
+        "configured": configured is not None,
+        "tools_root": str(tools) if tools is not None else None,
         "modules": modules,
         "versions": versions,
         "devices": devices,
@@ -351,24 +344,6 @@ def build(args: argparse.Namespace) -> None:
             check=True,
         )
         shutil.copy2(args.manifest, prefix / "dependencies.tsv")
-        copy_tools(args.tools_root.resolve(), prefix / "tools")
-        if args.submission.is_dir():
-            shutil.copytree(
-                args.submission, prefix / "submission", ignore=shutil.ignore_patterns(*EXCLUDED, "env", "var")
-            )
-        else:
-            extract(args.submission, prefix / "submission")
-        manifest = submission_manifest(prefix / "submission")
-        config = read_json(manifest)
-        if config["format"] != PAYLOAD_FORMAT:
-            raise ValueError("Unsupported submission runtime.json format")
-        package = child(manifest.parent, config["python_path"]) / "wanphys"
-        if not (package / "__init__.py").is_file() or not child(manifest.parent, config["asset_path"]).is_dir():
-            raise ValueError("The submission is missing its WanPhys source or assets")
-        (prefix / "bindings").mkdir()
-        (prefix / "bindings/wanphys").symlink_to(
-            os.path.relpath(package, prefix / "bindings"), target_is_directory=True
-        )
         site = prefix / "lib/python3.11/site-packages"
         shutil.copy2(SCRIPT, site / "_wanphys_eval_environment.py")
         shutil.copy2(SCRIPT, prefix / "run.py")
@@ -380,9 +355,7 @@ def build(args: argparse.Namespace) -> None:
             {
                 "format": FORMAT,
                 "created_utc": datetime.now(timezone.utc).isoformat(),
-                "submission_manifest": str(manifest.relative_to(prefix)),
-                "tools_root": "tools",
-                "submission_manifest_sha256": sha256(manifest),
+                "configured": False,
                 "dependency_manifest_sha256": sha256(args.manifest),
             },
         )
@@ -392,17 +365,107 @@ def build(args: argparse.Namespace) -> None:
     except BaseException:
         shutil.rmtree(prefix)
         raise
-    print(f"Built portable environment: {prefix}", flush=True)
+    print(f"Built runtime-only environment (engine compilation is deferred): {prefix}", flush=True)
     if args.pack:
         pack(prefix, args.pack)
 
 
+def configure(prefix: Path, args: argparse.Namespace) -> None:
+    """Bind and build the separately delivered engine sources on the offline machine."""
+    tools = args.tools_root.expanduser().resolve()
+    if not (tools / "run.py").is_file() or not (tools / "src/newton_test_tools/cli.py").is_file():
+        raise ValueError("Select the current onsite Newton_test_tools checkout")
+    source = args.submission.expanduser().resolve()
+    if source.is_dir():
+        manifest = submission_manifest(source)
+    else:
+        destination = prefix / "submission"
+        if destination.exists():
+            raise FileExistsError("Submission already unpacked; pass its extracted directory for a rebuild")
+        extract(source, destination)
+        manifest = submission_manifest(destination)
+    config = read_json(manifest)
+    if config.get("format") != PAYLOAD_FORMAT:
+        raise ValueError("Use a source-only submission; old precompiled runtime packages are not accepted")
+    root = manifest.parent
+    package = child(root, config["python_path"]) / "wanphys"
+    if not (package / "__init__.py").is_file() or not child(root, config["asset_path"]).is_dir():
+        raise ValueError("The submission is missing engine source or assets")
+    script = child(root, config["build_script"])
+    cuda = args.cuda_home.expanduser().resolve()
+    if not (cuda / "bin/nvcc").is_file():
+        raise ValueError("Onsite compilation requires a CUDA Toolkit directory containing bin/nvcc")
+    state = read_json(prefix / "evaluation-environment.json")
+    if state["format"] != FORMAT:
+        raise ValueError("Rebuild the runtime-only v2 environment before configuring sources")
+    state["configured"] = False
+    write_json(prefix / "evaluation-environment.json", state)
+    build = prefix / "build"
+    build.mkdir(exist_ok=True)
+    native_manifest = build / "native-runtime.json"
+    native_manifest.unlink(missing_ok=True)
+    command = [
+        str(prefix / "bin/python"),
+        "-I",
+        str(script),
+        "--source",
+        str(root),
+        "--environment",
+        str(prefix),
+        "--build",
+        str(build),
+        "--cuda-home",
+        str(cuda),
+        "--architectures",
+        args.architectures,
+        "--jobs",
+        str(args.jobs),
+        "--output-manifest",
+        str(native_manifest),
+    ]
+    write_json(
+        build / "build-request.json", {"command": command, "started_utc": datetime.now(timezone.utc).isoformat()}
+    )
+    subprocess.run(command, check=True)
+    native = read_json(native_manifest)
+    if native.get("format") != "sim-bench-native-runtime-v1" or not native.get("artifacts"):
+        raise ValueError("The onsite build did not report its native artifacts")
+    for artifact in native["artifacts"]:
+        if sha256(Path(artifact["path"])) != artifact["sha256"]:
+            raise ValueError("An onsite native artifact differs from its build record")
+    bindings = prefix / "bindings"
+    bindings.mkdir(exist_ok=True)
+    link = bindings / "wanphys"
+    if link.is_symlink():
+        link.unlink()
+    link.symlink_to(os.path.relpath(package, bindings), target_is_directory=True)
+    state.update(
+        configured=True,
+        submission_manifest=os.path.relpath(manifest, prefix),
+        submission_manifest_sha256=sha256(manifest),
+        tools_root=os.path.relpath(tools, prefix),
+        native_manifest=str(native_manifest.relative_to(prefix)),
+        configured_utc=datetime.now(timezone.utc).isoformat(),
+    )
+    write_json(prefix / "evaluation-environment.json", state)
+    subprocess.run([str(prefix / "bin/python"), "-I", str(prefix / "run.py"), "check", "--gpu"], check=True)
+    print(f"Onsite source build and configuration completed: {prefix}", flush=True)
+
+
 def pack(prefix: Path, destination: Path) -> None:
+    if read_json(prefix / "evaluation-environment.json").get("configured") or any(
+        (prefix / name).exists() for name in ("submission", "build", "bindings")
+    ):
+        raise ValueError("Pack the runtime environment before onsite configuration and engine compilation")
     destination = destination.expanduser().resolve()
     if destination.is_relative_to(prefix.resolve()):
         raise ValueError("Write the archive outside the environment directory")
     with tarfile.open(destination, "x:gz", compresslevel=1) as archive:
-        archive.add(prefix, arcname=prefix.name)
+        archive.add(
+            prefix,
+            arcname=prefix.name,
+            filter=lambda member: None if Path(member.name).parts[1:2] == ("cache",) else member,
+        )
     destination.with_suffix(destination.suffix + ".sha256").write_text(
         sha256(destination) + "  " + destination.name + "\n"
     )
@@ -418,16 +481,38 @@ def execute(prefix: Path, action: str, rest: list[str], gpu: bool) -> None:
     raise SystemExit(subprocess.call(command))
 
 
+def _configure_arguments(parser: argparse.ArgumentParser) -> None:
+    parser.add_argument(
+        "--submission", type=Path, required=True, help="Separately delivered source-only engine package"
+    )
+    parser.add_argument("--tools-root", type=Path, required=True)
+    parser.add_argument("--cuda-home", type=Path, required=True)
+    parser.add_argument("--architectures", default="native")
+    parser.add_argument("--jobs", type=int, default=2)
+
+
+def _configure_parser() -> argparse.ArgumentParser:
+    parser = argparse.ArgumentParser(description="Compile and bind engine source on the offline machine")
+    _configure_arguments(parser)
+    return parser
+
+
 def main() -> None:
     if len(sys.argv) > 1 and sys.argv[1] == "_execute":
         prefix, action, *rest = sys.argv[2:]
         prefix = Path(prefix)
         if Path(sys.prefix).resolve() != prefix.resolve():
             raise ValueError("The relocated interpreter did not enter the expected environment")
-        _, tools, _ = bootstrap(prefix)
         if action == "check":
             check(prefix, "--gpu" in rest)
             return
+        if action == "configure":
+            configure(prefix, _configure_parser().parse_args(rest))
+            return
+        configured = bootstrap(prefix)
+        if configured is None:
+            raise ValueError("Run onsite configure with the source submission before evaluating the engine")
+        _, tools, _ = configured
         os.chdir(tools)
         from newton_test_tools.cli import main as cli
 
@@ -438,13 +523,11 @@ def main() -> None:
     commands = parser.add_subparsers(dest="command", required=True)
     create = commands.add_parser("build", help="Build on the online machine; only a new prefix is permitted")
     create.add_argument("--prefix", type=Path, required=True)
-    create.add_argument("--submission", type=Path, required=True, help="Private engine package or extracted directory")
-    create.add_argument("--tools-root", type=Path, default=SCRIPT.parents[2])
     create.add_argument("--manifest", type=Path, default=SCRIPT.with_name("dependencies.tsv"))
     create.add_argument("--downloads", type=Path, default=SCRIPT.with_name("downloads"))
     create.add_argument("--offline", action="store_true", help="Use verified local dependency inputs only")
     create.add_argument("--pack", type=Path)
-    for name in ("check", "run", "worker", "bind", "pack"):
+    for name in ("check", "run", "worker", "bind", "pack", "configure"):
         sub = commands.add_parser(name)
         sub.add_argument("--env", type=Path, default=SCRIPT.parent)
         if name == "check":
@@ -453,6 +536,8 @@ def main() -> None:
             sub.add_argument("--tools-root", type=Path, required=True)
         elif name == "pack":
             sub.add_argument("--output", type=Path, required=True)
+        elif name == "configure":
+            _configure_arguments(sub)
     args, rest = parser.parse_known_args()
     if rest and args.command not in {"run", "worker"}:
         parser.error("unrecognized arguments: " + " ".join(rest))
@@ -470,6 +555,24 @@ def main() -> None:
             print(f"Bound evaluator: {tools}")
         elif args.command == "pack":
             pack(prefix, args.output)
+        elif args.command == "configure":
+            execute(
+                prefix,
+                "configure",
+                [
+                    "--submission",
+                    str(args.submission),
+                    "--tools-root",
+                    str(args.tools_root),
+                    "--cuda-home",
+                    str(args.cuda_home),
+                    "--architectures",
+                    args.architectures,
+                    "--jobs",
+                    str(args.jobs),
+                ],
+                False,
+            )
         else:
             execute(prefix, args.command, rest[1:] if rest[:1] == ["--"] else rest, getattr(args, "gpu", False))
 
