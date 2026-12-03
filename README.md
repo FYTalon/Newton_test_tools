@@ -43,6 +43,8 @@
 
 [任务 1—3 评分标准](docs/scoring.md)给出指标、计算公式与分值。Newton 场景脚本及资产位于 [场景包](examples/newton-scenes.zip)，解压后可查看和运行。
 
+准备 Linux CUDA 离线构建依赖时，先进入 `offline_deps/`，再执行该目录中的下载命令。[离线依赖下载与安装](offline_deps/README.md)
+
 ## 2. 在 Newton 环境采集参考数据
 
 激活现场 Newton 1.6.0 环境，进入评测器仓库根目录，执行：
