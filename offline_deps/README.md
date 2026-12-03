@@ -49,6 +49,4 @@ nvcc --version
 
 通用运行依赖包括 NumPy 2.4.6、SciPy 1.17.1、trimesh 4.12.2、Pillow、psutil、nvidia-ml-py、NetworkX 和 Open3D。Pillow 的导入名是 `PIL`，nvidia-ml-py 是 `pynvml`。
 
-原件目录还包含官方 `downloads/newton-1.6.0-py3-none-any.whl`，可交给已有 Warp 1.17 的独立参考环境。安装脚本跳过这个备用 wheel。
-
 已有干净的 CPython 3.11.14 虚拟环境时，也可在联网 Ubuntu 上激活它，执行 `bash install.sh --active`。复制整个准备好的环境时，保留隐藏文件、符号链接和执行权限，再从新目录执行 `source ./beihang/build-env.sh`。
