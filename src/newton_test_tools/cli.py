@@ -16,7 +16,7 @@ from .worker import run_worker
 
 
 def _add_case_arguments(parser: argparse.ArgumentParser, *, repeatable: bool = False) -> None:
-    parser.add_argument("--suite", type=Path, required=True, help="Path to a versioned suite JSON.")
+    parser.add_argument("--suite", type=Path, required=not repeatable, help="Path to a versioned suite JSON.")
     parser.add_argument("--case", action="append" if repeatable else "store", required=not repeatable)
     parser.add_argument("--frames", type=int, help="Override the accuracy frame count for a diagnostic run.")
 
@@ -28,6 +28,7 @@ def _parser() -> argparse.ArgumentParser:
     _add_case_arguments(execute, repeatable=True)
     execute.add_argument("--mode", choices=("all", "accuracy", "performance"), default="all")
     engine = execute.add_mutually_exclusive_group(required=True)
+    engine.add_argument("--engine", choices=("newton", "novaphy", "wanphys"), help="Use the repository adapter and suites.")
     engine.add_argument("--reference", help="Collect only the Newton reference adapter.")
     engine.add_argument("--candidate", help="Collect only the participant adapter.")
     execute.add_argument("--gpu", default="0", help="NVML device index or UUID used by the engine.")
@@ -43,7 +44,7 @@ def _parser() -> argparse.ArgumentParser:
     execute.add_argument(
         "--timeout", type=float, default=1800, help="Process timeout per adapter invocation, in seconds."
     )
-    execute.add_argument("--output", type=Path, required=True, help="New run directory.")
+    execute.add_argument("--output", type=Path, help="New run directory (default with --engine: runs/ENGINE).")
 
     worker = commands.add_parser("worker", help="Run one trial from an engine adapter module or file.")
     worker.add_argument("--adapter", required=True, help="Importable module or Python file exporting prepare_trial().")
@@ -70,6 +71,62 @@ def _parser() -> argparse.ArgumentParser:
     score_reports.add_argument("--rules", type=Path, default=Path("cases/scoring.json"))
     score_reports.add_argument("--output", type=Path, required=True)
     return parser
+
+
+def _collect(args: argparse.Namespace) -> None:
+    if args.engine:
+        role = "reference" if args.engine == "newton" else "candidate"
+        adapter = (Path("adapters") / args.engine / "adapter.py").resolve()
+        command = [sys.executable, "-m", "newton_test_tools", "worker", "--adapter", str(adapter)]
+        output = args.output or Path("runs") / args.engine
+    else:
+        if args.suite is None or args.output is None:
+            raise ValueError("--reference and --candidate require --suite and --output")
+        role = "reference" if args.reference is not None else "candidate"
+        command = shlex.split(getattr(args, role))
+        if not command:
+            raise ValueError("adapter command must not be empty")
+        output = args.output
+
+    if args.suite is not None:
+        suites = [(args.suite, output)]
+    else:
+        extended = "novaphy_extended.json" if args.engine == "novaphy" else "extended.json"
+        suites = [(Path("cases/regular6.json"), output / "regular"), (Path("cases") / extended, output / "extended")]
+
+    overrides: dict = {"accuracy": {}, "performance": {}}
+    if args.frames is not None:
+        overrides["accuracy"]["num_frames"] = positive_int(args.frames, "--frames")
+    performance = overrides["performance"]
+    if args.duration is not None:
+        performance["duration_seconds"] = positive_number(args.duration, "--duration")
+    elif args.performance_frames is not None:
+        performance["num_frames"] = positive_int(args.performance_frames, "--performance-frames")
+    if args.repetitions is not None:
+        overrides["accuracy"]["repetitions"] = positive_int(args.repetitions, "--repetitions")
+    if args.performance_repetitions is not None:
+        performance["repetitions"] = positive_int(args.performance_repetitions, "--performance-repetitions")
+    modes = ["accuracy", "performance"] if args.mode == "all" else [args.mode]
+    requested = args.case or []
+    if len(requested) != len(set(requested)):
+        raise ValueError("each --case can appear only once")
+    pending = set(requested)
+    captures = []
+    for path, destination in suites:
+        suite = load_suite(path)
+        by_id = {case["id"]: case for case in suite["cases"]}
+        selected = [by_id[key] for key in requested if key in by_id] if requested else suite["cases"]
+        pending.difference_update(by_id)
+        if selected:
+            if destination.exists():
+                raise FileExistsError(f"output directory already exists: {destination}")
+            plan = {**suite, "modes": modes, "cases": selected, "overrides": overrides}
+            captures.append((destination, plan, path.resolve().parent.parent / "examples/newton-scenes.zip"))
+    if pending:
+        raise ValueError(f"unknown case: {', '.join(sorted(pending))}")
+    for destination, plan, archive in captures:
+        run(destination, plan, role, command, args.gpu, positive_number(args.timeout, "--timeout"), scene_archive=archive)
+        print(f"Capture: {destination.resolve()}")
 
 
 def main(argv: list[str] | None = None) -> int:
@@ -134,47 +191,24 @@ def main(argv: list[str] | None = None) -> int:
             print(path.read_text(encoding="utf-8"), end="")
             return 0
 
-        suite = load_suite(args.suite)
-        cases = {case["id"]: case for case in suite["cases"]}
-        overrides: dict = {"accuracy": {}, "performance": {}}
-        if args.frames is not None:
-            overrides["accuracy"]["num_frames"] = positive_int(args.frames, "--frames")
-        if args.command == "compare":
-            case = cases[args.case]
-            if metric_kind(case) != "rigid":
-                raise ValueError("use verify to recompute an extended-case run")
-            frames = case_protocol({**suite, "overrides": overrides}, case, "accuracy")["num_frames"]
-            report = compare_trajectories(case, frames, read_json(args.candidate), read_json(args.reference))
-            if args.output is not None:
-                write_json(args.output, report)
-            fields = ("x_C", "x_D", "x_K", "x", "orientation_relative_max")
-            print(json.dumps({key: report[key] for key in fields if key in report}, allow_nan=False, indent=2))
+        if args.command == "run":
+            _collect(args)
             return 0
 
-        performance = overrides["performance"]
-        if args.duration is not None:
-            performance["duration_seconds"] = positive_number(args.duration, "--duration")
-        elif args.performance_frames is not None:
-            performance["num_frames"] = positive_int(args.performance_frames, "--performance-frames")
-        if args.repetitions is not None:
-            overrides["accuracy"]["repetitions"] = positive_int(args.repetitions, "--repetitions")
-        if args.performance_repetitions is not None:
-            performance["repetitions"] = positive_int(args.performance_repetitions, "--performance-repetitions")
-        modes = ["accuracy", "performance"] if args.mode == "all" else [args.mode]
-        requested_cases = args.case or list(cases)
-        if len(requested_cases) != len(set(requested_cases)):
-            raise ValueError("each --case can appear only once")
-        selected = [cases[name] for name in requested_cases]
-        plan = {**suite, "modes": modes, "cases": selected, "overrides": overrides}
-        role = "reference" if args.reference is not None else "candidate"
-        command = shlex.split(getattr(args, role))
-        if not command:
-            raise ValueError("adapter command must not be empty")
-        run(
-            args.output, plan, role, command, args.gpu, positive_number(args.timeout, "--timeout"),
-            scene_archive=args.suite.resolve().parent.parent / "examples/newton-scenes.zip",
-        )
-        print(f"Capture: {args.output.resolve()}")
+        suite = load_suite(args.suite)
+        cases = {case["id"]: case for case in suite["cases"]}
+        overrides = {"accuracy": {}, "performance": {}}
+        if args.frames is not None:
+            overrides["accuracy"]["num_frames"] = positive_int(args.frames, "--frames")
+        case = cases[args.case]
+        if metric_kind(case) != "rigid":
+            raise ValueError("use verify to recompute an extended-case run")
+        frames = case_protocol({**suite, "overrides": overrides}, case, "accuracy")["num_frames"]
+        report = compare_trajectories(case, frames, read_json(args.candidate), read_json(args.reference))
+        if args.output is not None:
+            write_json(args.output, report)
+        fields = ("x_C", "x_D", "x_K", "x", "orientation_relative_max")
+        print(json.dumps({key: report[key] for key in fields if key in report}, allow_nan=False, indent=2))
         return 0
     except (OSError, ValueError, TypeError, KeyError, RuntimeError) as error:
         print(f"newton-test: {error}", file=sys.stderr)

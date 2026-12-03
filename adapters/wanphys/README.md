@@ -6,16 +6,13 @@
 
 准备可独立运行的 WanPhys Python 环境。六个例子需提供 `create_scene(argv)`，并接受 `--deterministic`、`--no-deterministic`、`--graph`、`--no-graph`。场景和资产由该环境提供。
 
-从公用工具仓库根目录执行，将 `WANPHYS_PY` 设为对应环境的 Python。
+激活 WanPhys 环境，在评测工具仓库根目录执行。
 
 ```sh
-WANPHYS_PY=/path/to/WanPhys/.venv/bin/python
-uv pip install --python "$WANPHYS_PY" -e .
-NEWTON_ADAPTER=".venv/bin/python -m newton_test_tools worker --adapter adapters/newton/adapter.py"
-CANDIDATE_ADAPTER="'$WANPHYS_PY' -m newton_test_tools worker --adapter '$PWD/adapters/wanphys/adapter.py'"
+PYTHONPATH="src${PYTHONPATH:+:$PYTHONPATH}" python -m newton_test_tools run --engine wanphys
 ```
 
-将这两个命令传给主 README 的短测或正式评测。两端可以使用独立 Python 环境。WanPhys 适配器在进程内使用 `cuda:0`。[接入测试命令](../../README.md#4-接入自己的引擎测试)
+结果写入 `runs/wanphys/regular/` 和 `runs/wanphys/extended/`。WanPhys 适配器在进程内使用 `cuda:0`。[短测与复核命令](../../README.md#4-接入自己的引擎测试)
 
 ## 采集逻辑
 

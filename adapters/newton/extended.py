@@ -9,7 +9,6 @@ import sys
 from collections.abc import Iterator
 from contextlib import ExitStack, contextmanager
 from importlib import import_module
-from importlib.util import find_spec
 from pathlib import Path
 from typing import Any
 from unittest.mock import patch
@@ -20,14 +19,9 @@ import numpy as np
 import warp as wp
 
 from newton_test_tools import Diagnostic, Trial
+from .scenes import sealed_scene
 from .substeps import diagnostics as rigid_diagnostics
 
-_MODULES = {
-    "basic_shapes_100k": "basic.example_basic_shapes_100k",
-    "anymal_c_walk_100k": "robot.example_anymal_c_walk_5560",
-    "implicit_mpm_dam_break": "mpm.example_mpm_water_dam_break",
-    "implicit_mpm_water_dam_single_box": "mpm.example_mpm_water_dam_single_box",
-}
 _PRESSURE_METHOD = "solved_floor_contact_plus_project_outside_static_floor_velocity_impulse_plus_tank_floor_projection_per_area_per_frame"
 
 
@@ -96,11 +90,6 @@ def prepare_trial(request: dict[str, Any], *, output: Path) -> Iterator[Trial]:
     case, protocol = request["case"], request["protocol"]
     kind = case["metric"]
     accuracy = request["mode"] == "accuracy"
-    module = f"newton.examples.{_MODULES[case['id']]}"
-    spec = find_spec(module)
-    if spec is None or spec.origin is None:
-        raise ValueError(f"reference scene missing: {module}. Install the sealed Newton scenario files.")
-    script = Path(spec.origin)
     frames = protocol.get("num_frames", round(20 / case["frame_dt_seconds"]))
     argv = ["--viewer", "null", "--device", "cuda:0", "--quiet", "--num-frames", str(frames)]
     if kind == "conservation":
@@ -134,13 +123,14 @@ def prepare_trial(request: dict[str, Any], *, output: Path) -> Iterator[Trial]:
             argv.append("--no-floor-pressure")
 
     with ExitStack() as stack:
+        script = stack.enter_context(sealed_scene(case["id"]))
         stack.enter_context(patch.object(sys, "argv", [str(script), *argv]))
         if kind == "conservation":
             if protocol["deterministic"]:
                 raise ValueError("these sealed large-scene configurations use ordinary solver mode")
             retained: list[tuple[Any, Any]] = []
             with patch.object(newton.examples, "run", lambda scene, args: retained.append((scene, args))):
-                runpy.run_module(module, run_name="__main__")
+                runpy.run_path(str(script), run_name="__main__")
             ((scene, args),) = retained
             capture = rigid_diagnostics(scene, case["solver"]) if accuracy else None
         else:
@@ -150,7 +140,8 @@ def prepare_trial(request: dict[str, Any], *, output: Path) -> Iterator[Trial]:
             stack.enter_context(patch.object(wp.config, "deterministic", mode))
             rheology = import_module("newton._src.solvers.implicit_mpm.rheology_solver_kernels")
             wp.set_module_options({"deterministic_max_records": 128}, module=rheology.apply_stress_gs.module)
-            example = import_module(module).Example
+            scene_module = import_module(script.stem)
+            example = scene_module.Example
             if kind == "particles":
                 stack.enter_context(patch.object(example, "_capture_surface_extraction", _skip_surface))
             else:
@@ -171,15 +162,14 @@ def prepare_trial(request: dict[str, Any], *, output: Path) -> Iterator[Trial]:
                     solved_floor = None
                     if case.get("coupled_summary"):
                         solved_floor = {}
-                        pressure_module = import_module(module)
-                        estimate = pressure_module.floor_pressure_estimate
+                        estimate = scene_module.floor_pressure_estimate
 
                         def record_pressure(*a: Any, **kw: Any) -> dict[str, Any]:
                             contact = np.asarray(estimate(*a[:10])["floor_pressure_pa"], dtype=float)
                             solved_floor["impulse_ns"] = np.nan_to_num(contact) * (0.01 * scene.frame_dt)
                             return estimate(*a, **kw)
 
-                        stack.enter_context(patch.object(pressure_module, "floor_pressure_estimate", record_pressure))
+                        stack.enter_context(patch.object(scene_module, "floor_pressure_estimate", record_pressure))
                     capture = _coupled_diagnostic(scene, solved_floor)
                     stack.callback(scene.finish_metrics)
 
@@ -199,7 +189,7 @@ def prepare_trial(request: dict[str, Any], *, output: Path) -> Iterator[Trial]:
         runtime = {
             "engine_version": newton.__version__,
             "warp": wp.__version__,
-            "example": module,
+            "example": script.name,
             "example_sha256": hashlib.sha256(script.read_bytes()).hexdigest(),
             "args": argv,
             "device_uuid": str(device.uuid),

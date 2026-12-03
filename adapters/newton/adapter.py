@@ -5,7 +5,6 @@ from __future__ import annotations
 
 import argparse
 import hashlib
-import importlib.util
 import runpy
 import sys
 from collections.abc import Iterator
@@ -21,16 +20,8 @@ import warp as wp
 
 from newton_test_tools import Trial
 
+from .scenes import sealed_scene
 from .snapshot import RigidReader
-
-_MODULES: dict[str, str] = {
-    "basic_shapes": "basic.example_basic_shapes",
-    "basic_conveyor": "basic.example_basic_conveyor",
-    "nut_bolt_hydro": "contacts.example_nut_bolt_hydro",
-    "basic_pendulum": "basic.example_basic_pendulum",
-    "robot_g1": "robot.example_robot_g1",
-    "robot_anymal_c_walk": "robot.example_robot_anymal_c_walk",
-}
 
 
 def _example_argv(request: dict[str, Any]) -> list[str]:
@@ -166,19 +157,16 @@ def prepare_trial(request: dict[str, Any], *, output: Path) -> Iterator[Trial]:
         with prepare_extended(request, output=output) as trial:
             yield trial
         return
-    module = f"newton.examples.{_MODULES[request['case']['id']]}"
-    spec = importlib.util.find_spec(module)
-    if spec is None or not spec.origin:
-        raise RuntimeError(f"Newton example module missing: {module}")
-    script = Path(spec.origin).resolve()
+
     argv = _example_argv(request)
     protocol = request["protocol"]
     capacity = _hydro_capacity(request)
-    provenance = {"example": script.name, "example_sha256": hashlib.sha256(script.read_bytes()).hexdigest()}
     original_init = newton.examples.init
     original_pipeline = newton.CollisionPipeline
 
     with ExitStack() as stack:
+        script = stack.enter_context(sealed_scene(request["case"]["id"]))
+        provenance = {"example": script.name, "example_sha256": hashlib.sha256(script.read_bytes()).hexdigest()}
         initialized: list[tuple[Any, argparse.Namespace]] = []
 
         def retain_scene(scene: Any, parsed: argparse.Namespace) -> None:
@@ -221,7 +209,7 @@ def prepare_trial(request: dict[str, Any], *, output: Path) -> Iterator[Trial]:
             stack.enter_context(patch.object(newton, "CollisionPipeline", sorted_pipeline))
             configure_solver(newton.solvers.SolverXPBD, mujoco_solver=False)
         configure_solver(newton.solvers.SolverMuJoCo, mujoco_solver=True)
-        runpy.run_module(module, run_name="__main__")
+        runpy.run_path(str(script), run_name="__main__")
 
         if len(initialized) != 1:
             raise RuntimeError("the Newton example must initialize exactly one scene")

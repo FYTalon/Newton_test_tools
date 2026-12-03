@@ -15,21 +15,16 @@ uv pip install --python .venv/bin/python \
   -e "$NEWTON_SRC" -r adapters/newton/requirements.txt
 ```
 
-首跑会按 Newton example 的设定下载资产。G1 和 ANYmal 使用 Newton v1.6.0 自带的固定 newton-assets 版本。螺母螺栓网格按原例子从 IsaacGymEnvs 获取。标准源代码见 [Newton v1.6.0](https://github.com/newton-physics/newton/tree/v1.6.0)。
+十个 Newton 场景从评测器的 [newton-scenes.zip](../../examples/newton-scenes.zip) 加载。worker 在计时前把脚本、`assets/` 和 `support/` 展开到临时目录，每轮报告记录实际执行脚本的 SHA-256。
 
 ## 自检和接入
 
 用 Newton 的单端采集验证工具链、图和显存监测。
 
 ```sh
-NEWTON_ADAPTER=".venv/bin/python -m newton_test_tools worker --adapter adapters/newton/adapter.py"
-
-uv run --no-sync newton-test run --suite cases/regular6.json --case basic_shapes \
-  --reference "$NEWTON_ADAPTER" \
-  --repetitions 1 --performance-repetitions 1 \
-  --output runs/newton-smoke
-
-uv run --no-sync newton-test verify runs/newton-smoke
+PYTHONPATH="src${PYTHONPATH:+:$PYTHONPATH}" python -m newton_test_tools run --engine newton --case basic_shapes \
+  --frames 5 --repetitions 1 --performance-frames 150 --performance-repetitions 1 --output runs/newton-smoke
+PYTHONPATH="src${PYTHONPATH:+:$PYTHONPATH}" python -m newton_test_tools verify runs/newton-smoke/regular
 ```
 
 正式采集使用清单的默认帧数和重复次数。每轮常规刚体的 `trajectory.json` 含本端刚体与形状标识。
@@ -52,6 +47,6 @@ git -C "$NEWTON_SRC" apply "$PWD/adapters/newton/hydro-v1.6.0.patch"
 
 ## 扩展场景参考
 
-`cases/extended.json` 的纯流体溃坝使用官方 `newton/examples/mpm/example_mpm_water_dam_break.py`。两个十万自由度场景和流固耦合按测试方封存的补充场景执行。参考环境需提供 `newton.examples.basic.example_basic_shapes_100k`、`newton.examples.robot.example_anymal_c_walk_5560` 和 `newton.examples.mpm.example_mpm_water_dam_single_box`，并带齐其引用的布局、策略与诊断文件。当前 WanPhys 工作区内的 Newton 参考树已包含这些入口，可在相同的评测环境直接调用。
+`cases/extended.json` 采集 1-4 十万基础形状、1-8 机器狗群组、1-9 溃坝和 1-10 水箱。它们与常规六例共用本仓库的封存场景包。
 
 扩展参考适配器读取冻结场景的状态及接触数据，由工具执行步进和统计。流固耦合仅构建一个 Newton 物理配置，分别采集压强、质心与体积，供两种参评实现复用。TG 涡使用固定谱参考、30 FPS 与 6144 MiB 基准。

@@ -28,25 +28,17 @@
 
 ## 运行与复核
 
-将命令变量替换为实际交付的程序命令，从评测工具根目录执行：
-
-使用本仓库的 Python 适配器时，候选命令为
-`python -m newton_test_tools worker --adapter adapters/novaphy/adapter.py`，
-在可导入 NovaPhy 及所需场景和资产的环境中执行。
+激活已安装 NovaPhy 并能访问场景资产的环境，在评测工具仓库根目录执行。
 
 ```sh
-CANDIDATE_COMMAND="python -m newton_test_tools worker --adapter adapters/novaphy/adapter.py"
+PYTHONPATH="src${PYTHONPATH:+:$PYTHONPATH}" python -m newton_test_tools run --engine novaphy
+```
 
-newton-test run --suite cases/regular6.json \
-  --candidate "$CANDIDATE_COMMAND" \
-  --mode all --output runs/regular
+要复核这批数据，在同一目录执行。
 
-newton-test run --suite cases/novaphy_extended.json \
-  --candidate "$CANDIDATE_COMMAND" \
-  --mode all --output runs/extended
-
-newton-test verify runs/regular
-newton-test verify runs/extended
+```sh
+PYTHONPATH="src${PYTHONPATH:+:$PYTHONPATH}" python -m newton_test_tools verify runs/novaphy/regular
+PYTHONPATH="src${PYTHONPATH:+:$PYTHONPATH}" python -m newton_test_tools verify runs/novaphy/extended
 ```
 
 正式测试使用清单规定的完整帧数与独立轮次。缩短帧数的运行仅用于检查接入流程。
