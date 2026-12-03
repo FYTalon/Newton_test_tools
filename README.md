@@ -45,22 +45,13 @@
 
 ## 2. 在 Newton 环境采集参考数据
 
-进入本版本的工具根目录，在已装好 Newton 1.6.0、封存场景和评测器依赖的环境中逐行执行。以下命令使用当前环境的 Python，直接加载本目录下的评测器源码。Newton 环境和场景的准备见[参考适配器说明](adapters/newton/README.md)。
+激活现场 Newton 1.6.0 环境，进入评测器仓库根目录，执行：
 
 ```bash
-export PYTHONPATH="$PWD/src${PYTHONPATH:+:$PYTHONPATH}"
-python -m newton_test_tools run --suite cases/regular6.json \
-  --reference "python -m newton_test_tools worker --adapter adapters/newton/adapter.py" \
-  --output runs/newton/regular
-python -m newton_test_tools verify runs/newton/regular
-
-python -m newton_test_tools run --suite cases/extended.json \
-  --reference "python -m newton_test_tools worker --adapter adapters/newton/adapter.py" \
-  --output runs/newton/extended
-python -m newton_test_tools verify runs/newton/extended
-
-tar -czf newton-data.tar.gz -C runs newton
+PYTHONPATH="src${PYTHONPATH:+:$PYTHONPATH}" python -m newton_test_tools run --engine newton
 ```
+
+同一条命令依次采集任务一常规场景、任务二和三的扩展场景，输出至 `runs/newton/regular/` 和 `runs/newton/extended/`。参考适配器在每轮初始化时自动展开随仓库发布的场景脚本、资产和辅助模块。1-3 精度轮的 Newton 核心配置见[参考适配器说明](adapters/newton/README.md#20-world-hydro-的确定性参考)。
 
 Newton 的扩展清单采集两项十万自由度、溃坝和流固耦合。流固耦合 V1 和 V2 共用一次参考场景配置，运行次数遵循清单。TG 涡采用随工具分发的公开谱参考。
 
@@ -84,47 +75,27 @@ Python 适配器实现 `prepare_trial(request, *, output)`，进入上下文时�
 
 ## 4. 接入自己的引擎测试
 
-在另一台机器或另一个终端进入同一版本的工具根目录，激活已经能运行本方引擎的环境。以下是 NovaPhy 的完整采集命令，所有输入来自本方环境和随工具发布的场景文件。
+进入同一版评测器仓库根目录，在 NovaPhy 环境运行：
 
 ```bash
-export PYTHONPATH="$PWD/src${PYTHONPATH:+:$PYTHONPATH}"
-python -m newton_test_tools run --suite cases/regular6.json \
-  --candidate "python -m newton_test_tools worker --adapter adapters/novaphy/adapter.py" \
-  --output runs/novaphy/regular
-python -m newton_test_tools verify runs/novaphy/regular
-
-python -m newton_test_tools run --suite cases/novaphy_extended.json \
-  --candidate "python -m newton_test_tools worker --adapter adapters/novaphy/adapter.py" \
-  --output runs/novaphy/extended
-python -m newton_test_tools verify runs/novaphy/extended
-
-tar -czf novaphy-data.tar.gz -C runs novaphy
+PYTHONPATH="src${PYTHONPATH:+:$PYTHONPATH}" python -m newton_test_tools run --engine novaphy
 ```
 
 ### WanPhys 独立采集
 
-在 WanPhys 环境中进入本工具根目录，运行常规和扩展清单。
+在 WanPhys 环境从评测器仓库根目录运行：
 
 ```bash
-export PYTHONPATH="$PWD/src${PYTHONPATH:+:$PYTHONPATH}"
-python -m newton_test_tools run --suite cases/regular6.json \
-  --candidate "python -m newton_test_tools worker --adapter adapters/wanphys/adapter.py" \
-  --output runs/wanphys/regular
-python -m newton_test_tools verify runs/wanphys/regular
-
-python -m newton_test_tools run --suite cases/extended.json \
-  --candidate "python -m newton_test_tools worker --adapter adapters/wanphys/adapter.py" \
-  --output runs/wanphys/extended
-python -m newton_test_tools verify runs/wanphys/extended
-
-tar -czf wanphys-data.tar.gz -C runs wanphys
+PYTHONPATH="src${PYTHONPATH:+:$PYTHONPATH}" python -m newton_test_tools run --engine wanphys
 ```
+
+三端分别写入 `runs/<引擎名>/{regular,extended}/`。指定 `--output 新目录` 可开始另一批。校验时分别对 `regular`、`extended` 调用 `verify`。使用 `--suite` 时只采集该清单，直接写入指定输出目录。自定义 worker 仍可用 `--reference` 或 `--candidate` 搭配 `--suite` 和 `--output`。
 
 正式运行使用清单规定的步长、帧数和轮次。单独运行某项时加 `--case 场景ID` 并指定一个新输出目录。只检查接入时可附加 `--frames 5 --repetitions 1 --performance-frames 150 --performance-repetitions 1`。多卡机器可将 `CUDA_VISIBLE_DEVICES` 设为目标 GPU 的 UUID，并在 `run` 命令中传 `--gpu "$CUDA_VISIBLE_DEVICES"`。各端应使用约定的同型号设备和设置。
 
 ### 交付哪些文件
 
-每端可直接交付上面对应的压缩包。每个采集目录内的文件如下。
+每端交付本方结果目录。每个采集目录内的文件如下。
 
 | 文件 | 内容 |
 | --- | --- |
