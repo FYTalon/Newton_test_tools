@@ -662,6 +662,10 @@ def run(
         print(f"{case['id']} {mode} {role} ({number}/{repetitions})", flush=True)
         _run_adapter(command, request, directory, timeout)
         _check_capture_trial(directory, case, mode, protocol)
+    if "comparison_reference" in plan:
+        from .comparison import write_comparison
+
+        write_comparison(output, plan)
     write_json(output / "hashes.json", _file_hashes(output))
 
 
@@ -688,6 +692,10 @@ def verify(output: Path) -> None:
             if read_json(directory / "request.json") != _capture_request(plan, case, mode, protocol):
                 raise ValueError(f"saved worker request differs from run.json in {directory}")
             _check_capture_trial(directory, case, mode, protocol)
+        if "comparison_reference" in plan:
+            from .comparison import verify_comparison
+
+            verify_comparison(output, plan)
         return
     expected = read_json(output / "report.json")
     # The original fixed-frame release used v1 with a per-trial mean duration.

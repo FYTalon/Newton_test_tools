@@ -43,7 +43,7 @@
 
 [任务 1—3 评分标准](docs/scoring.md)给出指标、计算公式与分值。Newton 场景脚本及资产位于 [场景包](examples/newton-scenes.zip)，解压后可查看和运行。
 
-准备 Linux CUDA 离线构建依赖时，先进入 `offline_deps/`，再执行该目录中的下载命令。[离线依赖下载与安装](offline_deps/README.md)
+两方的离线环境分别放在 `offline_deps/novaphy/` 和 `offline_deps/wanphys/`，从对应操作说明开始准备。[离线环境准备](offline_deps/README.md)
 
 WanPhys 候选端使用[联网构建、环境迁移及测试 Bash 接入说明](offline_deps/wanphys/README.md)。一条构建命令生成可迁移的虚拟环境与压缩包；搬到断网机器后绑定机构工具目录即可，不依赖登录终端的 export。引擎代码和资产由引擎方单独提供。
 
@@ -97,6 +97,37 @@ python run.py run --engine wanphys
 
 三端分别写入 `runs/<引擎名>/{regular,extended}/`。指定 `--output 新目录` 可开始另一批。校验时分别对 `regular`、`extended` 调用 `verify`。使用 `--suite` 时只采集该清单，直接写入指定输出目录。自定义 worker 仍可用 `--reference` 或 `--candidate` 搭配 `--suite` 和 `--output`。
 
+### 使用已采集的 Newton 数据直接生成比较报告
+
+正式流程为：先独立采集 Newton，交第三方封存；两家分别采集本方引擎，并共用这份 Newton 数据；最后由第三方统一算分。
+
+参赛引擎运行时增加 `--reference-data`，指定 Newton 数据根目录：
+
+```bash
+python run.py run --engine wanphys --reference-data /data/reference/newton --output runs/wanphys
+```
+
+另一方同样在自己的环境运行，例如：
+
+```bash
+python run.py run --engine novaphy --reference-data /data/reference/newton --output runs/novaphy
+```
+
+根目录可包含 `regular/`（也兼容 `regular6/`）及 `extended/`；也可以直接指定含 `run.json` 的某个采集目录。单例示例：
+
+```bash
+python run.py run --engine wanphys \
+  --suite cases/regular6.json --case basic_shapes \
+  --reference-data /data/reference/newton/regular \
+  --output runs/wanphys-basic-shapes
+```
+
+工具先校验参考数据、场景和测试协议，再运行本方引擎。采集结束后复用既有计算函数，生成含精度、FPS 比和显存比的 `report.json`、`report.md`，可直接交给现有评分器读取。计算过程不启动 Newton，也不复制或修改其原始数据。TG 涡继续使用自身的谱参考和固定性能基准。
+
+不加 `--reference-data` 时，保持原有的单端采集行为。该参数仅用于参赛引擎；只测精度或性能时，参考数据必须包含对应模式，帧数、轮次、确定性和 graph 等协议必须匹配。短测须两端使用相同的短测参数。
+
+`verify` 同时支持复验原始采样和重新计算上述比较报告；重新计算需要 Newton 原数据仍可访问。报告记录参考目录相对本方采集目录的位置及其文件清单哈希，整体迁移时保留目录间的相对关系。封存操作由第三方负责。
+
 正式运行使用清单规定的步长、帧数和轮次。单独运行某项时加 `--case 场景ID` 并指定一个新输出目录。只检查接入时可附加 `--frames 5 --repetitions 1 --performance-frames 150 --performance-repetitions 1`。多卡机器可将 `CUDA_VISIBLE_DEVICES` 设为目标 GPU 的 UUID，并在 `run` 命令中传 `--gpu "$CUDA_VISIBLE_DEVICES"`。各端应使用约定的同型号设备和设置。
 
 ### 交付哪些文件
@@ -107,6 +138,7 @@ python run.py run --engine wanphys
 | --- | --- |
 | `run.json` | 引擎角色、启动命令、GPU、场景清单、实际使用的模式和覆盖参数 |
 | `hashes.json` | 成功完成采集后生成的逐文件 SHA-256 清单。解包后可再次运行 `verify` |
+| `report.json`、`report.md` | 指定 `--reference-data` 时生成的双方比较指标及可读汇总，供第三方评分器使用 |
 | `cases/<场景>/<模式>/<角色>/` | 各轮的 `request.json`、`worker.log` 和 `report.json`。精度轮或多轮性能使用 `run-N/` 子目录 |
 | `trajectory.json` | 常规刚体模型、形状标识、初态、逐帧轨迹和接触对 |
 | `model.npz`、`samples/*.npz` | 扩展场景模型及按清单采集的帧或物理子步。TG 涡精度目录另含固定谱文件 |

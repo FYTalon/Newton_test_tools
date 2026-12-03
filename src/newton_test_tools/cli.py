@@ -32,6 +32,11 @@ def _parser() -> argparse.ArgumentParser:
     engine.add_argument("--engine", choices=("newton", "novaphy", "wanphys"), help="Use the repository adapter and suites.")
     engine.add_argument("--reference", help="Collect only the Newton reference adapter.")
     engine.add_argument("--candidate", help="Collect only the participant adapter.")
+    execute.add_argument(
+        "--reference-data",
+        type=Path,
+        help="Saved Newton capture directory; compute comparison reports after candidate collection.",
+    )
     execute.add_argument("--gpu", default="0", help="NVML device index or UUID used by the engine.")
     performance_length = execute.add_mutually_exclusive_group()
     performance_length.add_argument("--duration", type=float, help="Set the wall-clock duration per performance trial.")
@@ -92,6 +97,9 @@ def _collect(args: argparse.Namespace) -> None:
             raise ValueError("adapter command must not be empty")
         output = args.output
 
+    if args.reference_data is not None and role != "candidate":
+        raise ValueError("--reference-data is only used when collecting a candidate engine")
+
     if args.suite is not None:
         suites = [(args.suite, output)]
     else:
@@ -128,9 +136,17 @@ def _collect(args: argparse.Namespace) -> None:
             captures.append((destination, plan, path.resolve().parent.parent / "examples/newton-scenes.zip"))
     if pending:
         raise ValueError(f"unknown case: {', '.join(sorted(pending))}")
+    if args.reference_data is not None:
+        from .comparison import reference_data
+
+        for destination, plan, _ in captures:
+            suite_path = args.suite or Path("cases/regular6.json" if destination.name == "regular" else "cases/extended.json")
+            plan["comparison_reference"] = reference_data(args.reference_data, suite_path, plan, destination)
     for destination, plan, archive in captures:
         run(destination, plan, role, command, args.gpu, positive_number(args.timeout, "--timeout"), scene_archive=archive)
         print(f"Capture: {destination.resolve()}")
+        if "comparison_reference" in plan:
+            print(f"Report: {destination.resolve() / 'report.md'}")
 
 
 def main(argv: list[str] | None = None) -> int:
