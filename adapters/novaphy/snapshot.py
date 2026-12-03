@@ -25,8 +25,7 @@ def _body_world(world: int, world_count: int) -> int:
 
 class RigidReader:
     def __init__(
-        self, scene: Any, reference: dict[str, Any], shape_flags: np.ndarray, *,
-        mujoco: bool, shape_aliases: dict[str, str],
+        self, scene: Any, shape_flags: np.ndarray, *, mujoco: bool, shape_names_by_body: dict[str, str],
     ) -> None:
         self.scene = scene
         model = scene.model
@@ -38,9 +37,6 @@ class RigidReader:
             (_body_world(world, self.world_count), label)
             for world, label in zip(_array(model, "body_world", (count,)).tolist(), model.body_label, strict=True)
         ]
-        expected = {(row["world"], row["name"]) for row in reference["bodies"]}
-        if len(set(self.body_keys)) != count or set(self.body_keys) != expected:
-            raise ValueError(f"NovaPhy body identities differ from Newton: {self.body_keys} vs {sorted(expected)}")
         self.model_rows = [
             dict(world=world, name=name, mass=mass, inv_mass=inv_mass, com_body=com, inertia_body=inertia, flags=flags)
             for (world, name), mass, inv_mass, com, inertia, flags in zip(
@@ -54,15 +50,13 @@ class RigidReader:
             )
         ]
 
-        self.shape_rows, self.shape_names, self.shape_worlds = self._map_shapes(
-            model, reference["shapes"], shape_flags, shape_aliases,
-        )
+        self.shape_rows, self.shape_names, self.shape_worlds = self._map_shapes(model, shape_flags, shape_names_by_body)
 
-    def _map_shapes(self, model: Any, expected_rows: list, shape_flags: np.ndarray, shape_aliases: dict[str, str]):
-        expected_shapes = {(row["world"], row["name"]): row for row in expected_rows}
+    def _map_shapes(self, model: Any, shape_flags: np.ndarray, shape_names_by_body: dict[str, str]):
         count = int(model.shape_count)
         worlds = _array(model, "shape_world", (count,)).tolist()
-        local_shapes = []
+        rows = []
+        names = {}
         for index, (local_world, owner, kind, flags, label) in enumerate(zip(
             worlds,
             _array(model, "shape_body", (count,)).tolist(),
@@ -76,39 +70,15 @@ class RigidReader:
             if not -1 <= owner < self.body_count or not -1 <= local_world < self.world_count:
                 raise ValueError(f"Invalid NovaPhy world or owner for shape {index}: {local_world}, {owner}")
             body = self.body_keys[owner][1] if owner >= 0 else None
-            alias = shape_aliases.get(str(index))
-            if alias is not None:
-                expected = expected_shapes.get((local_world, alias))
-                if label != f"shape_{index}" or expected is None or (expected["body"], expected["type"]) != (body, kind):
-                    raise ValueError(f"Stale collision shape alias for NovaPhy shape {index}")
-                label = alias
+            name = label
+            if label == f"shape_{index}":
+                if owner < 0 and kind == int(novaphy.GeoType.PLANE):
+                    name = "ground_plane"
+                elif body in shape_names_by_body:
+                    name = shape_names_by_body[body]
             for world in range(self.world_count) if local_world == -1 else (local_world,):
-                local_shapes.append((index, world, label, body, kind))
-
-        rows = []
-        names = {}
-        unresolved = []
-        for index, world, label, body, kind in local_shapes:
-            key = (world, label)
-            candidate = expected_shapes.get(key)
-            if candidate is not None and (candidate["body"], candidate["type"]) == (body, kind):
-                rows.append(dict(world=world, name=label, body=body, type=kind))
-                names[(world, index)] = label
-                del expected_shapes[key]
-            else:
-                unresolved.append((index, world, label, body, kind))
-        for index, world, label, body, kind in unresolved:
-            matches = [key for key, row in expected_shapes.items()
-                       if (row["world"], row["body"], row["type"]) == (world, body, kind)]
-            if len(matches) != 1:
-                raise ValueError(f"Unmatched or ambiguous NovaPhy shape {(index, world, label, body, kind)}: {matches}")
-            key, = matches
-            name = key[1]
-            rows.append(dict(world=world, name=name, body=body, type=kind))
-            names[(world, index)] = name
-            del expected_shapes[key]
-        if expected_shapes:
-            raise ValueError(f"NovaPhy did not provide Newton shapes: {expected_shapes}")
+                rows.append(dict(world=world, name=name, native_name=label, body=body, type=kind))
+                names[(world, index)] = name
         return sorted(rows, key=lambda row: (row["world"], row["name"])), names, worlds
 
     def bodies(self) -> list[dict[str, Any]]:

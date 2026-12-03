@@ -78,7 +78,7 @@ def initial_metadata(scene, rotation):
 
 def check_reference_initial(scene, rotation, snapshot):
     if snapshot is None:
-        raise ValueError("The volume trial requires the same-round Newton reference_snapshot")
+        raise ValueError("The volume trial requires the sealed initial state in reference_snapshot")
     q, v = particle_state(scene, rotation)
     with np.load(snapshot, allow_pickle=False) as expected:
         for name, actual in (
