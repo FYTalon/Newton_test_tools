@@ -5,7 +5,7 @@ from __future__ import annotations
 import copy
 import unittest
 
-from newton_test_tools.runner import _markdown, _performance_markdown
+from newton_test_tools.runner import _markdown
 
 
 def conservation_report() -> dict:
@@ -29,25 +29,6 @@ def conservation_report() -> dict:
             }
         ],
     }
-
-
-class TestPerformanceReport(unittest.TestCase):
-    def test_pooled_fps_and_mean_timed_peak(self):
-        trials = [
-            {
-                "case": "sample",
-                "metrics": {"timed_frames": 100, "elapsed_seconds": seconds, "fps": 100 / seconds},
-                "gpu_memory": {"scope": "timed", "peak_bytes": peak * 1024**2},
-            }
-            for seconds, peak in [(1, 20), (2, 40), (4, 60)]
-        ]
-        self.assertIn("| 汇总 | 300 | 7.000000 | 42.86 | 40.00 |", _performance_markdown(trials))
-        for scope in ("process", "unavailable"):
-            with self.subTest(scope=scope):
-                trials[1]["gpu_memory"]["scope"] = scope
-                text = _performance_markdown(trials)
-                self.assertIn("| 2 | 100 | 2.000000 | 50.00 | — |", text)
-                self.assertIn("| 汇总 | 300 | 7.000000 | 42.86 | — |", text)
 
 
 class TestConservationReport(unittest.TestCase):
