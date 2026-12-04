@@ -4,6 +4,8 @@
 
 机构的 Newton 参考环境保持独立；本目录只负责 WanPhys 候选环境。NovaPhy 的环境流程见 [novaphy](../novaphy/README.md)。
 
+**默认只构建一份 `wanphys-env`，供任务 1、2、3、4、5、6 共用。** 统一清单已经包含 GAUGE 指标需要的 Open3D CPU 0.19.0、NumPy、SciPy、trimesh、Pillow、NetworkX、USD、psutil 和 NVML 及依赖，无需另建 task456 环境或再运行补装脚本。Open3D CPU 供原版几何指标使用，仿真仍使用所选 GPU。引擎方另行交付现场场景、原版评测脚本和固定版本 SiMonitor 源码；这些源码不放入纯依赖环境。
+
 ## 1. 联网机器：只创建并打包依赖环境
 
 在 Linux x86_64 上操作，系统与断网机器相容。准备机需要 Python 3.10 以上、网络和磁盘空间，不需要 GPU、uv 或 CUDA 编译器。
@@ -41,7 +43,7 @@ python3 offline_deps/wanphys/setup.py build \
 ../wanphys-env/bin/python -I ../wanphys-env/run.py check
 ```
 
-此时输出 `configured: false` 是正常结果；WanPhys 尚未部署。运行环境包含 Warp 1.17.0、warp-nn 0.3.1、MuJoCo / MuJoCo-Warp 3.12.0 等，完整版本和原件哈希见依赖清单。候选环境不安装 Newton 引擎；`newton-usd-schemas` 是独立的 USD 资产 schema 包，继续保留。源码须提供 WanPhys 自有的 `ViewerNull`，图形查看器不属于此无界面环境。机构参考端保持独立。
+此时输出 `configured: false` 是正常结果；WanPhys 尚未部署。新环境的 `environment_profile` 为 `wanphys-task123456`，检查同时导入任务 4、5、6 的指标依赖。运行环境包含 Warp 1.17.0、warp-nn 0.3.1、MuJoCo / MuJoCo-Warp 3.12.0、Open3D CPU 0.19.0 等，完整版本和原件哈希见依赖清单。候选环境不安装 Newton 引擎；`newton-usd-schemas` 是独立的 USD 资产 schema 包，继续保留。源码须提供 WanPhys 自有的 `ViewerNull`，图形查看器不属于此无界面环境。机构参考端保持独立。
 
 ## 2. 复制到断网机器的材料
 
@@ -98,6 +100,12 @@ tar --no-same-owner -xzf Newton_test_tools.tar.gz -C /data/wanphys_eval
 ```
 
 成功时为 `configured: true`，并打印实际模块路径、依赖版本及 GPU，保存 `environment-check.json`。首次仿真所需的 Warp 内核也在现场由 Warp 编译，原生组件和 GPU 运行缓存均不从联网机器携带。
+
+### 同一环境运行任务 4、5、6
+
+完成上述一次配置后，直接使用同一 `wanphys-env/bin/python` 执行引擎方源码包提供的任务 4、5、6 入口。现场 `demo.zip`、持久缓存、场景和输出目录按引擎方正式手册指定；不要安装其参考引擎的整个 `requirements.txt`。本环境只准备通用指标依赖，不修改组织方的公式、场景或仿真流程。
+
+已配置好的旧 `wanphys-task123-legacy` 环境仍可用于原来的任务 1、2、3；它不代表已具备任务 4、5、6 的依赖。从零部署正式测试时，统一使用本清单重新构建的一份环境或本次对应备份，不叠加旧的 task456 补装包。
 
 ## 4. 机构 Bash 的启动入口
 

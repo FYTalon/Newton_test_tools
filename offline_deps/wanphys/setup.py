@@ -345,7 +345,9 @@ def check(prefix: Path, gpu: bool) -> dict:
     if importlib.util.find_spec("newton") is not None:
         raise ValueError("This headless WanPhys environment must not contain the Newton engine package")
     versions = {}
-    for row in load_inputs(prefix / "dependencies.tsv"):
+    rows = load_inputs(prefix / "dependencies.tsv")
+    unified_metrics = any(row["name"].lower().replace("_", "-") == "open3d-cpu" for row in rows)
+    for row in rows:
         if not row["filename"].endswith(".whl"):
             continue
         actual = importlib.metadata.version(row["name"])
@@ -354,6 +356,8 @@ def check(prefix: Path, gpu: bool) -> dict:
         versions[row["name"]] = actual
     modules = {}
     names = ("warp", "warp_nn", "mujoco", "mujoco_warp", "pxr.Usd", "onnx", "pybind11", "cmake", "ninja")
+    if unified_metrics:
+        names += ("numpy", "scipy", "trimesh", "PIL", "networkx", "open3d", "psutil", "pynvml")
     if configured is not None:
         names += ("wanphys", "wanphys.examples", "wanphys.viewer", "newton_test_tools")
     for name in names:
@@ -385,6 +389,7 @@ def check(prefix: Path, gpu: bool) -> dict:
         pynvml.nvmlInit()
         pynvml.nvmlShutdown()
     result = {
+        "environment_profile": "wanphys-task123456" if unified_metrics else "wanphys-task123-legacy",
         "python": sys.version,
         "executable": sys.executable,
         "prefix": str(prefix),
