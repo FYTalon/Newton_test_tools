@@ -131,6 +131,17 @@ newton-test verify /data/wanphys_eval/outputs/basic_shapes_smoke_1
 newton-test run --engine wanphys --output /data/results/wanphys-run1
 ```
 
+如果两边数据都已经采集完，直接生成比较报告：
+
+```bash
+newton-test compare-runs \
+  --reference /data/results/newton \
+  --candidate /data/results/wanphys-run1 \
+  --output /data/results/comparison-run1
+```
+
+该命令只读取已有精度和性能数据，不启动引擎或重新计时，输出精度指标、FPS 比值和显存比值。完整采集根目录的报告分别放在输出的 `regular/`、`extended/`；单个采集目录则直接写入指定输出目录。具体说明见[两边都采完后再比较](../../README.md#两边都采完后再比较)。
+
 退出当前环境：
 
 ```bash

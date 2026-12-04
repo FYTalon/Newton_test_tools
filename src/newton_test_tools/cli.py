@@ -63,6 +63,11 @@ def _parser() -> argparse.ArgumentParser:
     compare.add_argument("--candidate", type=Path, required=True)
     compare.add_argument("--output", type=Path, help="Optional new JSON file for the full accuracy report.")
 
+    saved = commands.add_parser("compare-runs", help="Compare two completed captures without running either engine.")
+    saved.add_argument("--reference", type=Path, required=True)
+    saved.add_argument("--candidate", type=Path, required=True)
+    saved.add_argument("--output", type=Path, required=True, help="New directory for reports and input references.")
+
     report = commands.add_parser("report", help="View a report from a paired comparison archive.")
     report.add_argument("directory", type=Path)
     report.add_argument("--json", action="store_true")
@@ -151,8 +156,19 @@ def _collect(args: argparse.Namespace) -> None:
 
 def main(argv: list[str] | None = None) -> int:
     parser = _parser()
-    args = parser.parse_args(argv)
+    arguments = list(sys.argv[1:] if argv is None else argv)
+    # Older environment launchers forward every command through `run`.
+    # Accept their `run verify DIR` without entering the simulation parser.
+    if arguments[:2] == ["run", "verify"]:
+        arguments.pop(0)
+    args = parser.parse_args(arguments)
     try:
+        if args.command == "compare-runs":
+            from .comparison import compare_saved_runs
+
+            for directory in compare_saved_runs(args.reference, args.candidate, args.output):
+                print(f"Report: {directory / 'report.md'}")
+            return 0
         if args.command in ("score", "score-reports"):
             if args.command == "score":
                 data = read_json(args.input)

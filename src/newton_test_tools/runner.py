@@ -677,6 +677,11 @@ def verify(output: Path) -> None:
     plan = load_suite(output / "run.json")
     if not plan["modes"] or any(mode not in ("accuracy", "performance") for mode in plan["modes"]):
         raise ValueError("saved run has invalid modes")
+    if "comparison_candidate" in plan:
+        from .comparison import verify_comparison
+
+        verify_comparison(output, plan)
+        return
     if "capture_role" in plan:
         role = plan["capture_role"]
         if role not in ("reference", "candidate") or set(plan["commands"]) != {role}:

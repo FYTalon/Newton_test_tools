@@ -144,6 +144,32 @@ python run.py run --engine wanphys \
 
 `verify` 同时支持复验原始采样和重新计算上述比较报告；重新计算需要 Newton 原数据仍可访问。报告记录参考目录相对本方采集目录的位置及其文件清单哈希，整体迁移时保留目录间的相对关系。封存操作由第三方负责。
 
+### 两边都采完后再比较
+
+Newton 与参评引擎都已独立采集完时，用 `compare-runs` 读取两份数据，不需要重新启动任一引擎。已激活新版离线环境时可直接运行：
+
+```bash
+newton-test compare-runs \
+  --reference /data/results/newton \
+  --candidate /data/results/wanphys \
+  --output /data/results/comparison-run1
+```
+
+也可从工具仓库根目录使用 `python -I run.py compare-runs`，参数完全相同。输入既可为含 `run.json` 的单个采集目录，也可为包含 `regular/`（兼容 `regular6/`）、`extended/` 的采集根目录。工具按参评端实际保存的清单匹配参考配置、帧数、轮次和采样模式，并校验两端文件哈希。
+
+输出沿用既有计算方法：常规场景的 `x_C`、`x_D`、`x_K`，扩展场景对应的精度指标，FPS、FPS 比值、显存峰值及显存比值。TGV 仍使用谱参考。输出为新的 `report.json`、`report.md`、`run.json` 和 `hashes.json`；比较完整采集根目录时分别放在 `regular/`、`extended/`。两份原始数据不复制、不修改。
+
+可复验生成的比较报告，例如：
+
+```bash
+newton-test verify /data/results/comparison-run1/regular
+newton-test verify /data/results/comparison-run1/extended
+```
+
+单个采集目录的比较则直接对指定输出目录执行 `verify`。比较报告通过相对路径引用两份输入，复验时需要保留原始数据及目录间的相对关系。只有精度或性能的数据也可比较对应项目；参考数据必须包含参评端所需的全部场景和模式。输出目录必须是新目录，并位于两份输入之外。
+
+`verify DIR` 不需要 `--engine`、`--reference` 或 `--candidate`。兼容旧环境转发入口误加的 `run verify DIR`，效果与直接 `verify DIR` 相同，不进入仿真运行模式。
+
 正式运行使用清单规定的步长、帧数和轮次。单独运行某项时加 `--case 场景ID` 并指定一个新输出目录。只检查接入时可附加 `--frames 5 --repetitions 1 --performance-frames 150 --performance-repetitions 1`。多卡机器可将 `CUDA_VISIBLE_DEVICES` 设为目标 GPU 的 UUID，并在 `run` 命令中传 `--gpu "$CUDA_VISIBLE_DEVICES"`。各端应使用约定的同型号设备和设置。
 
 ### 交付哪些文件
@@ -160,7 +186,7 @@ python run.py run --engine wanphys \
 | `model.npz`、`samples/*.npz` | 扩展场景模型及按清单采集的帧或物理子步。TG 涡精度目录另含固定谱文件 |
 | `gpu-memory.json` | 每轮性能的 NVML 进程显存采样、计时窗口及峰值。计时帧数和实际耗时在同轮的 `report.json` |
 
-`run` 在终端显示进度和目录。每一端完成后即可独立校验和打包。比赛方取得两份数据后，可用 `compare` 对常规刚体的两份 `trajectory.json` 作离线比较。
+`run` 在终端显示进度和目录。每一端完成后即可独立校验和打包。比赛方取得两份数据后，用 `compare-runs` 汇总精度、FPS 和显存比值；原有 `compare` 仍用于常规刚体两份 `trajectory.json` 的单独精度比较。
 
 ### 扩展场景采样与指标口径
 
