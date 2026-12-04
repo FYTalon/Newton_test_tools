@@ -257,6 +257,46 @@ def _read_performance_trial(directory: Path, case: dict[str, Any], protocol: dic
     return {**report, "metrics": metrics, "gpu_memory": memory}
 
 
+def _performance_totals(trials: list[dict]) -> tuple[int, float]:
+    return (
+        sum(trial["metrics"]["timed_frames"] for trial in trials),
+        sum(trial["metrics"]["elapsed_seconds"] for trial in trials),
+    )
+
+
+def _performance_markdown(trials: list[dict]) -> str:
+    lines = [
+        f"# {trials[0]['case']} · 性能",
+        "",
+        "| 轮次 | 计时帧数 | 耗时 (s) | FPS | 计时窗口峰值显存 (MiB) |",
+        "| --- | ---: | ---: | ---: | ---: |",
+    ]
+
+    def mib(size: float | None) -> str:
+        return "—" if size is None else f"{size / 1024**2:.2f}"
+
+    peaks = []
+    for number, trial in enumerate(trials, start=1):
+        metrics, memory = trial["metrics"], trial["gpu_memory"]
+        peak = memory["peak_bytes"] if memory.get("scope") == "timed" else None
+        if peak is not None:
+            peaks.append(peak)
+        lines.append(
+            f"| {number} | {metrics['timed_frames']} | {metrics['elapsed_seconds']:.6f} | "
+            f"{metrics['fps']:.2f} | {mib(peak)} |"
+        )
+    frames, elapsed = _performance_totals(trials)
+    mean_peak = fmean(peaks) if len(peaks) == len(trials) else None
+    lines.extend([
+        f"| 汇总 | {frames} | {elapsed:.6f} | {frames / elapsed:.2f} | {mib(mean_peak)} |",
+        "",
+        "平均 FPS = 总计时帧数 ÷ 总耗时。平均峰值显存 = 各轮正式计时窗口内的进程显存峰值之和 ÷ 轮数。",
+    ])
+    if mean_peak is None:
+        lines.append("— 表示该轮缺少计时窗口内的显存数据，平均峰值显存待定。")
+    return "\n".join(lines) + "\n"
+
+
 def _performance_means(side: dict[str, Any]) -> tuple[float, float | None]:
     if "mean" in side:
         return side["mean"]["fps"], side["mean"]["gpu_peak_bytes"]
@@ -320,8 +360,7 @@ def _read_performance(
             elif legacy_fps:
                 mean["fps"] = fmean(trial["metrics"]["fps"] for trial in trials)
             else:
-                frames = sum(trial["metrics"]["timed_frames"] for trial in trials)
-                elapsed = sum(trial["metrics"]["elapsed_seconds"] for trial in trials)
+                frames, elapsed = _performance_totals(trials)
                 mean["fps"] = frames / elapsed
             sides[role] = {
                 "engine": first["engine"],
@@ -645,7 +684,10 @@ def _capture_trials(
         yield from trials
 
 
-def _check_capture_trial(directory: Path, case: dict[str, Any], mode: str, protocol: dict[str, Any]) -> None:
+def _check_capture_trial(
+    directory: Path, case: dict[str, Any], mode: str, protocol: dict[str, Any],
+) -> dict[str, Any] | None:
+    """Check raw trial data and return the validated measurements for a performance trial."""
     if mode == "performance":
         trial = _read_performance_trial(directory, case, protocol)
         memory = trial["gpu_memory"]
@@ -653,7 +695,7 @@ def _check_capture_trial(directory: Path, case: dict[str, Any], mode: str, proto
             raise ValueError(f"worker and memory monitor used different GPUs in {directory}")
         if trial["runtime"]["model_counts"]["world_count"] != case["world_count"]:
             raise ValueError(f"worker model world count differs from the case in {directory}")
-        return
+        return trial
     report = _read_report(directory, case, mode, protocol)
     frames = protocol["num_frames"]
     if report["metrics"]["completed_frames"] != frames:
@@ -696,6 +738,7 @@ def run(
         plan["reference_snapshot"] = str(snapshot)
     write_json(output / "run.json", plan)
     scenes = scene_root(output, plan)
+    performance_trials = []
     for case, mode, number, protocol in trials:
         repetitions = protocol.get("repetitions", 1)
         directory = _trial_directory(scenes, case, mode, role, number, repetitions)
@@ -706,7 +749,14 @@ def run(
             shutil.copyfile(SPECTRUM, root / "spectrum.gdiag")
         print(f"{case['id']} {mode} {role} ({number}/{repetitions})", flush=True)
         _run_adapter(command, request, directory, timeout)
-        _check_capture_trial(directory, case, mode, protocol)
+        measured = _check_capture_trial(directory, case, mode, protocol)
+        if measured is not None:
+            performance_trials.append(measured)
+            if number == repetitions:
+                report_path = _mode_directory(scenes, case, mode) / role / "report.md"
+                with report_path.open("x", encoding="utf-8") as stream:
+                    stream.write(_performance_markdown(performance_trials))
+                performance_trials.clear()
     if "comparison_reference" in plan:
         from .comparison import write_comparison
 
