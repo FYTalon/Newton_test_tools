@@ -49,6 +49,18 @@ WanPhys 的 TG 涡每帧推进 `0.005`（`1/200`），每帧 3 子步，单子�
 
 WanPhys 候选端使用[环境迁移、现场编译及测试 Bash 接入说明](offline_deps/wanphys/README.md)。联网阶段只准备可迁移的依赖环境；源码和资产单独交付，到断网机器后运行配置脚本现场编译并绑定路径，不依赖登录终端的 export。
 
+WanPhys 的新版离线环境配置后，可以激活一次，再用短命令运行和校验：
+
+```bash
+source /data/wanphys_eval/wanphys-env/bin/activate
+newton-test run --engine wanphys --output /data/results/wanphys-run1
+newton-test verify /data/results/wanphys-run1/regular
+newton-test verify /data/results/wanphys-run1/extended
+deactivate
+```
+
+`newton-test` 使用该环境和配置时绑定的本仓库入口，执行流程与 `python run.py` 相同。单清单短测及旧环境用法见[激活环境说明](offline_deps/wanphys/README.md#激活环境后用短命令)。
+
 本仓库也提供绝对路径入口 `python /工具路径/run.py ...`，支持 `-I`，固定当前工具源码和子进程入口，避免调用到 pip 中的旧版。先激活正确的引擎环境，或直接指定该环境的 Python 绝对路径。
 
 ## 2. 在 Newton 环境采集参考数据
@@ -60,6 +72,8 @@ python run.py run --engine newton
 ```
 
 同一条命令依次采集任务一常规场景、任务二和三的扩展场景，输出至 `runs/newton/regular/` 和 `runs/newton/extended/`。参考适配器在每轮初始化时自动展开随仓库发布的场景脚本、资产和辅助模块。1-3 精度轮的 Newton 核心配置见[参考适配器说明](adapters/newton/README.md#20-world-hydro-的确定性参考)。
+
+新版 Newton adapter 会在 nut_bolt_hydro 的确定性试验进程内配置参考体素容量和配套排序键，支持只读的官方 Newton 安装；无需手改 Newton 源文件。实际配置与是否发生运行时替换写入该轮报告。旧版适配器报容量与排序键检查错误时的临时处理也见上述说明。
 
 Newton 的扩展清单采集两项十万自由度、溃坝和流固耦合。流固耦合 V1 和 V2 共用一次参考场景配置，运行次数遵循清单。TG 涡采用随工具分发的公开谱参考。
 

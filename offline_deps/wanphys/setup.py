@@ -149,6 +149,28 @@ def submission_manifest(root: Path) -> Path:
     return candidates[0]
 
 
+def _install_cli(prefix: Path) -> None:
+    """Forward the short command to the configured checkout's existing entry point."""
+    command = prefix / "bin/newton-test"
+    command.parent.mkdir(parents=True, exist_ok=True)
+    command.write_text(
+        '#!/bin/sh\n'
+        '\'\'\'exec\' "$(dirname -- "$0")/python" -I "$0" "$@"\n'
+        "' '''\n"
+        "import runpy\n"
+        "import sys\n"
+        "from _wanphys_eval_environment import bootstrap\n\n"
+        "configured = bootstrap()\n"
+        "if configured is None:\n"
+        '    raise SystemExit("Run onsite configure before using newton-test.")\n'
+        'entry = (configured[1] / "run.py").resolve()\n'
+        'sys.argv[0] = str(entry)\n'
+        'runpy.run_path(str(entry), run_name="__main__")\n',
+        encoding="utf-8",
+    )
+    command.chmod(0o755)
+
+
 def repair_launchers(prefix: Path) -> None:
     base = prefix / ".python/bin/python3.11"
     for name in ("python", "python3", "python3.11"):
@@ -184,6 +206,7 @@ def repair_launchers(prefix: Path) -> None:
             else:
                 continue
         path.write_bytes(launcher + body)
+    _install_cli(prefix)
 
 
 def bootstrap(prefix: Path | None = None) -> tuple[Path, Path, dict] | None:
@@ -313,6 +336,7 @@ def _install_manager(prefix: Path) -> None:
     for target in (prefix / "run.py", prefix / "lib/python3.11/site-packages/_wanphys_eval_environment.py"):
         if target.resolve() != SCRIPT:
             shutil.copy2(SCRIPT, target)
+    _install_cli(prefix)
 
 
 def check(prefix: Path, gpu: bool) -> dict:

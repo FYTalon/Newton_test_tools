@@ -20,6 +20,7 @@ import warp as wp
 
 from newton_test_tools import Trial
 
+from .hydro import hydro_reference
 from .scenes import sealed_scene
 from .snapshot import RigidReader
 
@@ -40,23 +41,6 @@ def _example_argv(request: dict[str, Any]) -> list[str]:
     if case_id in ("robot_g1", "robot_anymal_c_walk"):
         argv.append("--no-use-mujoco-contacts")
     return argv
-
-
-def _hydro_capacity(request: dict[str, Any]) -> int | None:
-    if request["case"]["id"] != "nut_bolt_hydro":
-        return None
-    from newton._src.geometry import contact_reduction_hydroelastic, sdf_hydroelastic
-
-    capacity = int(sdf_hydroelastic._MAX_DETERMINISTIC_ISO_VOXELS)
-    key_source = Path(contact_reduction_hydroelastic.__file__).read_text(encoding="utf-8")
-    if request["protocol"]["deterministic"] and (
-        capacity != 838_835 or "contact_data.sort_sub_key = 0x7FFF00 | bin_id" not in key_source
-    ):
-        raise ValueError(
-            "20-world deterministic nut_bolt_hydro needs the reference capacity and sort keys. "
-            "See adapters/newton/README.md and hydro-v1.6.0.patch."
-        )
-    return capacity
 
 
 def _physics_graphs(scene: Any) -> tuple[Any, ...]:
@@ -160,13 +144,18 @@ def prepare_trial(request: dict[str, Any], *, output: Path) -> Iterator[Trial]:
 
     argv = _example_argv(request)
     protocol = request["protocol"]
-    capacity = _hydro_capacity(request)
     original_init = newton.examples.init
     original_pipeline = newton.CollisionPipeline
 
     with ExitStack() as stack:
+        hydro = stack.enter_context(hydro_reference(request))
+        capacity = hydro["capacity"] if hydro is not None else None
         script = stack.enter_context(sealed_scene(request["case"]["id"]))
-        provenance = {"example": script.name, "example_sha256": hashlib.sha256(script.read_bytes()).hexdigest()}
+        provenance: dict[str, Any] = {
+            "example": script.name, "example_sha256": hashlib.sha256(script.read_bytes()).hexdigest()
+        }
+        if hydro is not None:
+            provenance["hydro_reference"] = hydro
         initialized: list[tuple[Any, argparse.Namespace]] = []
 
         def retain_scene(scene: Any, parsed: argparse.Namespace) -> None:

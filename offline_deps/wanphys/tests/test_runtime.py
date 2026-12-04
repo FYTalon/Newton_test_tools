@@ -3,9 +3,12 @@
 import importlib.util
 import json
 import os
+import shutil
+import subprocess
 import sys
 import tempfile
 import unittest
+import venv
 from pathlib import Path
 from unittest.mock import patch
 
@@ -123,6 +126,72 @@ class TestRuntimeBindings(unittest.TestCase):
         self.assertEqual([row["name"] for row in runtime.load_inputs(manifest)], ["numpy"])
         self.assertNotIn("newton", lock.read_text())
         self.assertIn("numpy==2.4.6 --hash=sha256:" + "1" * 64, lock.read_text())
+        self.assertTrue(os.access(self.prefix / "bin/newton-test", os.X_OK))
+
+    def _prepare_commands(self):
+        venv.EnvBuilder(with_pip=False).create(self.prefix)
+        interpreter = self.prefix / ".python/bin/python3.11"
+        interpreter.parent.mkdir(parents=True)
+        interpreter.symlink_to(sys.executable)
+        site = self.prefix / f"lib/python{sys.version_info.major}.{sys.version_info.minor}/site-packages"
+        shutil.copy2(runtime.SCRIPT, site / "_wanphys_eval_environment.py")
+        (site / "environment.pth").write_text(
+            "import _wanphys_eval_environment; _wanphys_eval_environment.bootstrap()\n"
+        )
+        (self.tools / "run.py").write_text(
+            "import json, os, sys\n"
+            "from pathlib import Path\n"
+            "os.chdir(Path(__file__).resolve().parent)\n"
+            "print(json.dumps({'argv': sys.argv, 'cwd': os.getcwd(), 'python': sys.executable,\n"
+            "'threads': [os.environ.get(k) for k in ('OMP_NUM_THREADS', 'OPENBLAS_NUM_THREADS')]}))\n"
+        )
+        runtime.repair_launchers(self.prefix)
+        runtime.repair_launchers(self.prefix)
+
+    def test_activated_command_survives_relocation_and_deactivates(self):
+        self._prepare_commands()
+        moved = self.root / "moved deployment"
+        moved.mkdir()
+        for path in (self.prefix, self.source, self.tools):
+            path.rename(moved / path.name)
+        prefix = moved / "env"
+        for threads in ({}, {"OMP_NUM_THREADS": "7", "OPENBLAS_NUM_THREADS": "5"}):
+            with self.subTest(threads=threads):
+                result = subprocess.run(
+                    [
+                        "bash", "--noprofile", "--norc", "-c",
+                        (
+                            'set -eu; previous_path="$PATH"; source "$1/bin/activate"; '
+                            'test "$VIRTUAL_ENV" = "$1"; test "$(command -v python)" = "$1/bin/python"; '
+                            'newton-test verify "result path with spaces"; deactivate; '
+                            'test "$PATH" = "$previous_path"; test -z "${VIRTUAL_ENV+x}"'
+                        ),
+                        "activation-test", str(prefix),
+                    ],
+                    env={"PATH": "/usr/bin:/bin", "HOME": str(self.root), **threads},
+                    cwd=self.root,
+                    capture_output=True, text=True, check=True,
+                )
+                data = json.loads(result.stdout)
+                self.assertEqual(data["argv"], [str(moved / "tools/run.py"), "verify", "result path with spaces"])
+                self.assertEqual(data["cwd"], str(moved / "tools"))
+                self.assertEqual(data["python"], str(prefix / "bin/python"))
+                self.assertEqual(
+                    data["threads"], [threads.get(k) for k in ("OMP_NUM_THREADS", "OPENBLAS_NUM_THREADS")]
+                )
+
+    def test_short_command_requires_onsite_configuration(self):
+        self._prepare_commands()
+        state = runtime.read_json(self.prefix / "evaluation-environment.json")
+        state["configured"] = False
+        runtime.write_json(self.prefix / "evaluation-environment.json", state)
+        result = subprocess.run(
+            [str(self.prefix / "bin/newton-test"), "verify", "unused"],
+            env={"PATH": "/usr/bin:/bin", "NEWTON_TEST_TOOLS_ROOT": str(self.tools)},
+            capture_output=True, text=True, check=False,
+        )
+        self.assertNotEqual(result.returncode, 0)
+        self.assertIn("Run onsite configure", result.stderr)
 
 
 if __name__ == "__main__":

@@ -63,6 +63,12 @@ tar --no-same-owner -xzf wanphys-runtime.tar.gz -C /data/wanphys_eval
 python3 -m zipfile -e WanPhys_source.zip /data/wanphys_eval
 ```
 
+公共工具若以 `Newton_test_tools.tar.gz` 交付，解压到同一个部署目录；包内顶层目录应为 `Newton_test_tools/`：
+
+```bash
+tar --no-same-owner -xzf Newton_test_tools.tar.gz -C /data/wanphys_eval
+```
+
 假设解压后的源码包目录为 `/data/wanphys_eval/WanPhys_source`，公共工具在 `/data/wanphys_eval/Newton_test_tools`，执行一条现场配置命令：
 
 ```bash
@@ -95,7 +101,52 @@ python3 -m zipfile -e WanPhys_source.zip /data/wanphys_eval
 
 ## 4. 机构 Bash 的启动入口
 
-配置完成后，Bash 明确使用实际环境和公共工具的绝对路径：
+### 激活环境后用短命令
+
+配置完成后，在 Bash 终端激活一次，后续直接使用 `python` 和 `newton-test`：
+
+```bash
+source /data/wanphys_eval/wanphys-env/bin/activate
+python -c 'import sys; print(sys.executable)'
+newton-test --help
+```
+
+`python` 应指向本环境的 `bin/python`。`activate` 按当前位置找到环境，整体移动部署目录后仍可使用；激活不设置线程数或计算参数。`newton-test` 使用本环境的 Python、`-I` 和已经绑定的公共工具 `run.py`，参数直接交给同一个工具入口；不会额外插入 `run`，也不使用 pip 里可能安装的旧版工具。相对路径与原来的公共 `run.py` 一致，以绑定的工具仓库为基准。
+
+先做短测，再校验同一输出目录：
+
+```bash
+newton-test run --engine wanphys \
+  --suite cases/regular6.json --case basic_shapes \
+  --frames 3 --repetitions 1 \
+  --performance-frames 50 --performance-repetitions 1 \
+  --output /data/wanphys_eval/outputs/basic_shapes_smoke_1
+
+newton-test verify /data/wanphys_eval/outputs/basic_shapes_smoke_1
+```
+
+校验成功显示 `Artifacts verified.`。`verify` 只校验已经完成的采集，不要求 `--engine`，也不重新仿真。正式采集不带短测覆盖参数：
+
+```bash
+newton-test run --engine wanphys --output /data/results/wanphys-run1
+```
+
+退出当前环境：
+
+```bash
+deactivate
+```
+
+`newton-test` 短入口由新版 `build` 或 `configure` 自动生成。旧交付包已有 `activate`；尚无短入口时，激活后可先使用原有入口：
+
+```bash
+cd /data/wanphys_eval/Newton_test_tools
+python -I run.py verify /data/wanphys_eval/outputs/basic_shapes_smoke_1
+```
+
+### 无需激活的绝对路径入口
+
+机构 Bash 也可继续明确使用实际环境和公共工具的绝对路径：
 
 ```bash
 /data/wanphys_eval/wanphys-env/bin/python -I \
