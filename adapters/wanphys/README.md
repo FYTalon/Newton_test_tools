@@ -12,7 +12,7 @@
 PYTHONPATH="src${PYTHONPATH:+:$PYTHONPATH}" python -m newton_test_tools run --engine wanphys
 ```
 
-结果写入 `runs/wanphys/regular/` 和 `runs/wanphys/extended/`。WanPhys 适配器在进程内使用 `cuda:0`。[短测与复核命令](../../README.md#4-接入自己的引擎测试)
+结果写入 `runs/wanphys/` 下的 `task1/`、`task2/` 和 `task3/`。WanPhys 适配器在进程内使用 `cuda:0`。[短测与复核命令](../../README.md#4-接入自己的引擎测试)
 
 ## 采集逻辑
 

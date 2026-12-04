@@ -56,8 +56,7 @@ WanPhys 的新版离线环境配置后，可以激活一次，再用短命令运
 ```bash
 source /data/wanphys_eval/wanphys-env/bin/activate
 newton-test run --engine wanphys --output /data/results/wanphys-run1
-newton-test verify /data/results/wanphys-run1/regular
-newton-test verify /data/results/wanphys-run1/extended
+newton-test verify /data/results/wanphys-run1
 deactivate
 ```
 
@@ -73,7 +72,7 @@ deactivate
 python run.py run --engine newton
 ```
 
-同一条命令依次采集任务一常规场景、任务二和三的扩展场景，输出至 `runs/newton/regular/` 和 `runs/newton/extended/`。参考适配器在每轮初始化时自动展开随仓库发布的场景脚本、资产和辅助模块。1-3 精度轮的 Newton 核心配置见[参考适配器说明](adapters/newton/README.md#20-world-hydro-的确定性参考)。
+同一条命令依次采集三个任务，原始数据位于 `runs/newton/task1/`、`task2/` 和 `task3/`。参考适配器在每轮初始化时自动展开随仓库发布的场景脚本、资产和辅助模块。1-3 精度轮的 Newton 核心配置见[参考适配器说明](adapters/newton/README.md#20-world-hydro-的确定性参考)。
 
 新版 Newton adapter 会在 nut_bolt_hydro 的确定性试验进程内配置参考体素容量和配套排序键，支持只读的官方 Newton 安装；无需手改 Newton 源文件。实际配置与是否发生运行时替换写入该轮报告。旧版适配器报容量与排序键检查错误时的临时处理也见上述说明。
 
@@ -113,7 +112,15 @@ python run.py run --engine novaphy
 python run.py run --engine wanphys
 ```
 
-三端分别写入 `runs/<引擎名>/{regular,extended}/`。指定 `--output 新目录` 可开始另一批。校验时分别对 `regular`、`extended` 调用 `verify`。使用 `--suite` 时只采集该清单，直接写入指定输出目录。自定义 worker 仍可用 `--reference` 或 `--candidate` 搭配 `--suite` 和 `--output`。
+每端的默认结果根目录是 `runs/<引擎名>/`，可用 `--output` 指定本次结果的位置。打开任务文件夹即可看到各场景，例如 `runs/novaphy/task1/basic_shapes/accuracy/`。完整提交时保留整个结果根目录，各任务的 `run.json` 和 `hashes.json` 可用于复核。
+
+| 任务目录 | 大纲场景 | 对应内容 |
+| --- | --- | --- |
+| `task1/` | 1-1、1-2、1-3、1-5、1-6、1-7 | 基本形状、传送带、螺母与螺栓、摆、人形机器人、机器狗 |
+| `task2/` | 1-4、1-8 | 十万自由度刚体与机器狗群组 |
+| `task3/` | 1-9、1-10、1-11 | 溃坝、流固耦合、TG 涡。参评端的 1-10 有两个实现场景目录 |
+
+`python run.py verify runs/novaphy` 校验本批次已有的任务，单项可指定 `runs/novaphy/task2`。`--case` 只生成所选场景所属的任务。显式传入 `--suite` 时仍然生成单个采集目录，场景在其 `cases/` 下。自定义 worker 可用 `--reference` 或 `--candidate` 搭配 `--suite` 和 `--output`。
 
 ### 使用已采集的 Newton 数据直接生成比较报告
 
@@ -131,12 +138,12 @@ python run.py run --engine wanphys --reference-data /data/reference/newton --out
 python run.py run --engine novaphy --reference-data /data/reference/newton --output runs/novaphy
 ```
 
-根目录可包含 `regular/`（也兼容 `regular6/`）及 `extended/`；也可以直接指定含 `run.json` 的某个采集目录。单例示例：
+参考数据可以是任务根目录、旧版的 `regular/`（或 `regular6/`）与 `extended/` 根目录，或一个含 `run.json` 的采集目录。以下命令只测基本形状。
 
 ```bash
 python run.py run --engine wanphys \
   --suite cases/regular6.json --case basic_shapes \
-  --reference-data /data/reference/newton/regular \
+  --reference-data /data/reference/newton/task1 \
   --output runs/wanphys-basic-shapes
 ```
 
@@ -157,15 +164,14 @@ newton-test compare-runs \
   --output /data/results/comparison-run1
 ```
 
-也可从工具仓库根目录使用 `python -I run.py compare-runs`，参数完全相同。输入既可为含 `run.json` 的单个采集目录，也可为包含 `regular/`（兼容 `regular6/`）、`extended/` 的采集根目录。工具按参评端实际保存的清单匹配参考配置、帧数、轮次和采样模式，并校验两端文件哈希。
+也可从工具仓库根目录使用 `python -I run.py compare-runs`，参数完全相同。输入支持任务根目录、旧版采集根目录和含 `run.json` 的单个采集目录。工具按参评端实际保存的清单匹配参考配置、帧数、轮次和采样模式，并校验两端文件哈希。
 
-输出沿用既有计算方法：常规场景的 `x_C`、`x_D`、`x_K`，扩展场景对应的精度指标，FPS、FPS 比值、显存峰值及显存比值。TGV 仍使用谱参考。输出为新的 `report.json`、`report.md`、`run.json` 和 `hashes.json`；比较完整采集根目录时分别放在 `regular/`、`extended/`。两份原始数据不复制、不修改。
+输出沿用既有计算方法：常规场景的 `x_C`、`x_D`、`x_K`，扩展场景对应的精度指标，FPS、FPS 比值、显存峰值及显存比值。TGV 仍使用谱参考。输出为新的 `report.json`、`report.md`、`run.json` 和 `hashes.json`。比较整个根目录时，报告使用参评端已有的分组名，如 `task1/`、`task2/`、`task3/`。两份原始数据不复制、不修改。
 
 可复验生成的比较报告，例如：
 
 ```bash
-newton-test verify /data/results/comparison-run1/regular
-newton-test verify /data/results/comparison-run1/extended
+newton-test verify /data/results/comparison-run1
 ```
 
 单个采集目录的比较则直接对指定输出目录执行 `verify`。比较报告通过相对路径引用两份输入，复验时需要保留原始数据及目录间的相对关系。只有精度或性能的数据也可比较对应项目；参考数据必须包含参评端所需的全部场景和模式。输出目录必须是新目录，并位于两份输入之外。
@@ -185,7 +191,7 @@ newton-test verify /data/results/comparison-run1/extended
 | `run.json` | 引擎角色、启动命令、GPU、场景清单、实际使用的模式和覆盖参数 |
 | `hashes.json` | 成功完成采集后生成的逐文件 SHA-256 清单。解包后可再次运行 `verify` |
 | `report.json`、`report.md` | 指定 `--reference-data` 时生成的双方比较指标及可读汇总，供第三方评分器使用 |
-| `cases/<场景>/<模式>/<角色>/` | 各轮的 `request.json`、`worker.log` 和 `report.json`。精度轮或多轮性能使用 `run-N/` 子目录 |
+| `<场景>/<模式>/<角色>/`（显式单清单为 `cases/<场景>/<模式>/<角色>/`） | 各轮的 `request.json`、`worker.log` 和 `report.json`。精度轮或多轮性能使用 `run-N/` 子目录 |
 | `trajectory.json` | 常规刚体模型、形状标识、初态、逐帧轨迹和接触对 |
 | `model.npz`、`samples/*.npz` | 扩展场景模型及按清单采集的帧或物理子步。TG 涡精度目录另含固定谱文件 |
 | `gpu-memory.json` | 每轮性能的 NVML 进程显存采样、计时窗口及峰值。计时帧数和实际耗时在同轮的 `report.json` |

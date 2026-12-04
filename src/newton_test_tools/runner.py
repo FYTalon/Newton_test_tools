@@ -32,6 +32,7 @@ from .protocol import (
     positive_int,
     read_json,
     reference_case,
+    scene_root,
     validate_trace,
     write_json,
 )
@@ -99,7 +100,7 @@ def _read_report(directory: Path, case: dict[str, Any], mode: str, protocol: dic
 
 
 def _mode_directory(root: Path, case: dict[str, Any], mode: str) -> Path:
-    return root / "cases" / case["id"] / mode
+    return root / case["id"] / mode
 
 
 def _roles(case: dict[str, Any]) -> tuple[str, ...]:
@@ -694,12 +695,13 @@ def run(
                 shutil.copyfileobj(src, dst)
         plan["reference_snapshot"] = str(snapshot)
     write_json(output / "run.json", plan)
+    scenes = scene_root(output, plan)
     for case, mode, number, protocol in trials:
         repetitions = protocol.get("repetitions", 1)
-        directory = _trial_directory(output, case, mode, role, number, repetitions)
+        directory = _trial_directory(scenes, case, mode, role, number, repetitions)
         request = _capture_request(plan, case, mode, protocol)
         if mode == "accuracy" and metric_kind(case) == "tgv" and number == 1:
-            root = _mode_directory(output, case, mode)
+            root = _mode_directory(scenes, case, mode)
             root.mkdir(parents=True)
             shutil.copyfile(SPECTRUM, root / "spectrum.gdiag")
         print(f"{case['id']} {mode} {role} ({number}/{repetitions})", flush=True)
@@ -732,10 +734,11 @@ def verify(output: Path) -> None:
         trials = list(_capture_trials(plan, role))
         if not trials:
             raise ValueError(f"the saved run has no {role} trials")
+        scenes = scene_root(output, plan)
         for case, mode, number, protocol in trials:
-            directory = _trial_directory(output, case, mode, role, number, protocol.get("repetitions", 1))
+            directory = _trial_directory(scenes, case, mode, role, number, protocol.get("repetitions", 1))
             if mode == "accuracy" and metric_kind(case) == "tgv":
-                if not (_mode_directory(output, case, mode) / "spectrum.gdiag").is_file():
+                if not (_mode_directory(scenes, case, mode) / "spectrum.gdiag").is_file():
                     raise ValueError("the recorded TGV spectrum is missing")
             if read_json(directory / "request.json") != _capture_request(plan, case, mode, protocol):
                 raise ValueError(f"saved worker request differs from run.json in {directory}")
@@ -756,6 +759,6 @@ def verify(output: Path) -> None:
             for side in row.get("performance", {}).get("engines", {}).values()
         )
     )
-    report = _read_comparison(output, plan, legacy_frame_summary=legacy_frame_summary)
+    report = _read_comparison(scene_root(output, plan), plan, legacy_frame_summary=legacy_frame_summary)
     if report != expected:
         raise ValueError("recomputed comparison differs from the saved report")

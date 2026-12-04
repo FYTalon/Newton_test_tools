@@ -9,9 +9,9 @@ import shlex
 import sys
 from pathlib import Path
 
-from .protocol import case_protocol, load_suite, metric_kind, positive_int, positive_number, read_json, write_json
-from .runner import compare_trajectories, run, verify
-from .score_reports import read_team_reports
+from .protocol import capture_directories, case_protocol, load_suite, metric_kind, positive_int, positive_number, read_json, write_json
+from .runner import _capture_trials, compare_trajectories, run, verify
+from .score_reports import CASE_SCENES, read_team_reports
 from .scoring import score
 from .worker import run_worker
 
@@ -106,10 +106,22 @@ def _collect(args: argparse.Namespace) -> None:
         raise ValueError("--reference-data is only used when collecting a candidate engine")
 
     if args.suite is not None:
-        suites = [(args.suite, output)]
+        suites = [(args.suite, output, load_suite(args.suite))]
     else:
+        rules = read_json(Path("cases/scoring.json"))
+        task_for_scene = {scene: task["id"] for task in rules["tasks"] for scene in task["scenes"]}
         extended = "novaphy_extended.json" if args.engine == "novaphy" else "extended.json"
-        suites = [(Path("cases/regular6.json"), output / "regular"), (Path("cases") / extended, output / "extended")]
+        suites = []
+        for path in (Path("cases/regular6.json"), Path("cases") / extended):
+            suite = load_suite(path)
+            by_task = {}
+            for case in suite["cases"]:
+                task = task_for_scene[CASE_SCENES[case["id"]]]
+                by_task.setdefault(task, []).append(case)
+            for task, cases in by_task.items():
+                suites.append((path, output / f"task{task}", {**suite, "cases": cases, "scene_layout": "direct"}))
+        if any((output / name).exists() for name in ("run.json", "regular", "regular6", "extended")):
+            raise ValueError(f"select a new output root outside existing captures: {output}")
 
     overrides: dict = {"accuracy": {}, "performance": {}}
     if args.frames is not None:
@@ -129,24 +141,25 @@ def _collect(args: argparse.Namespace) -> None:
         raise ValueError("each --case can appear only once")
     pending = set(requested)
     captures = []
-    for path, destination in suites:
-        suite = load_suite(path)
+    for path, destination, suite in suites:
         by_id = {case["id"]: case for case in suite["cases"]}
         selected = [by_id[key] for key in requested if key in by_id] if requested else suite["cases"]
         pending.difference_update(by_id)
-        if selected:
-            if destination.exists():
-                raise FileExistsError(f"output directory already exists: {destination}")
-            plan = {**suite, "modes": modes, "cases": selected, "overrides": overrides}
-            captures.append((destination, plan, path.resolve().parent.parent / "examples/newton-scenes.zip"))
+        plan = {**suite, "modes": modes, "cases": selected, "overrides": overrides}
+        if not any(_capture_trials(plan, role)):
+            continue
+        if destination.exists():
+            raise FileExistsError(f"output directory already exists: {destination}")
+        captures.append((destination, plan, path.resolve().parent.parent / "examples/newton-scenes.zip"))
     if pending:
         raise ValueError(f"unknown case: {', '.join(sorted(pending))}")
+    if not captures:
+        raise ValueError(f"the selected cases have no {role} trials")
     if args.reference_data is not None:
         from .comparison import reference_data
 
         for destination, plan, _ in captures:
-            suite_path = args.suite or Path("cases/regular6.json" if destination.name == "regular" else "cases/extended.json")
-            plan["comparison_reference"] = reference_data(args.reference_data, suite_path, plan, destination)
+            plan["comparison_reference"] = reference_data(args.reference_data, plan, destination)
     for destination, plan, archive in captures:
         run(destination, plan, role, command, args.gpu, positive_number(args.timeout, "--timeout"), scene_archive=archive)
         print(f"Capture: {destination.resolve()}")
@@ -175,7 +188,9 @@ def main(argv: list[str] | None = None) -> int:
             else:
                 teams: dict[str, list[Path]] = {}
                 for team_id, directory in args.team:
-                    teams.setdefault(team_id, []).append(Path(directory))
+                    path = Path(directory).expanduser()
+                    reports = [path] if (path / "report.json").is_file() else capture_directories(path)
+                    teams.setdefault(team_id, []).extend(reports)
                 if len(teams) == 1:
                     placeholder = "pending"
                     while placeholder in teams:
@@ -219,7 +234,8 @@ def main(argv: list[str] | None = None) -> int:
             run_worker(args.adapter, args.request, args.output)
             return 0
         if args.command == "verify":
-            verify(args.directory)
+            for capture in capture_directories(args.directory):
+                verify(capture)
             print("Artifacts verified.")
             return 0
         if args.command == "report":

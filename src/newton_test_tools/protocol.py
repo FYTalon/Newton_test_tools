@@ -23,6 +23,25 @@ FLOOR_FIELDS: tuple[str, ...] = (
 METRICS: frozenset[str] = frozenset({"rigid", "conservation", "particles", "pressure_cube", "volume", "tgv"})
 
 
+def capture_directories(root: Path) -> list[Path]:
+    """Find task captures or captures produced by earlier releases."""
+    if (root / "run.json").is_file():
+        return [root]
+    tasks = [root / name for name in ("task1", "task2", "task3") if (root / name).exists()]
+    legacy = [root / name for name in ("regular", "regular6", "extended") if (root / name).exists()]
+    if (tasks and legacy) or {"regular", "regular6"}.issubset(path.name for path in legacy):
+        raise ValueError(f"ambiguous capture layout; select an individual capture: {root}")
+    captures = tasks or legacy
+    if not captures or any(not (path / "run.json").is_file() for path in captures):
+        raise ValueError(f"missing capture manifest under {root}")
+    return captures
+
+
+def scene_root(directory: Path, plan: dict) -> Path:
+    """Task captures store scenes directly; single-suite and historical captures use cases/."""
+    return directory if plan.get("scene_layout") == "direct" else directory / "cases"
+
+
 def metric_kind(case: dict[str, Any]) -> str:
     return case.get("metric", "rigid")
 
