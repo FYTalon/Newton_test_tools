@@ -112,7 +112,7 @@ python run.py run --engine novaphy
 python run.py run --engine wanphys
 ```
 
-每端的默认结果根目录是 `runs/<引擎名>/`，可用 `--output` 指定本次结果的位置。打开任务文件夹即可看到各场景，例如 `runs/novaphy/task1/basic_shapes/accuracy/`。完整提交时保留整个结果根目录，各任务的 `run.json` 和 `hashes.json` 可用于复核。
+每端的默认结果根目录是 `runs/<引擎名>/`，可用 `--output` 指定本次结果的位置。打开任务文件夹即可看到各场景，例如结果根目录下的 `task1/basic_shapes/accuracy/`。完整提交时保留整个结果根目录，各任务的 `run.json` 和 `hashes.json` 可用于复核。
 
 | 任务目录 | 大纲场景 | 对应内容 |
 | --- | --- | --- |
@@ -120,7 +120,17 @@ python run.py run --engine wanphys
 | `task2/` | 1-4、1-8 | 十万自由度刚体与机器狗群组 |
 | `task3/` | 1-9、1-10、1-11 | 溃坝、流固耦合、TG 涡。参评端的 1-10 有两个实现场景目录 |
 
-`python run.py verify runs/novaphy` 校验本批次已有的任务，单项可指定 `runs/novaphy/task2`。`--case` 只生成所选场景所属的任务。显式传入 `--suite` 时仍然生成单个采集目录，场景在其 `cases/` 下。自定义 worker 可用 `--reference` 或 `--candidate` 搭配 `--suite` 和 `--output`。
+`verify` 接受本批次的结果根目录，也可指定其中的一个任务目录，如 `task2/`。`--case` 只生成所选场景所属的任务。显式传入 `--suite` 时仍然生成单个采集目录，场景在其 `cases/` 下。自定义 worker 可用 `--reference` 或 `--candidate` 搭配 `--suite` 和 `--output`。
+
+### 查看本方引擎的 FPS 和显存
+
+每个场景完成最后一轮性能测试时，工具会在 `performance/candidate/report.md` 写入该场景的单端汇总。文件与 `run-1/`、`run-2/`、`run-3/` 同级，只执行一轮时也会生成。参考端的对应位置为 `performance/reference/report.md`。如采集命令使用 `--output runs/candidate`，可在仓库根目录查看基本形状场景的报告。
+
+```bash
+cat runs/candidate/task1/basic_shapes/performance/candidate/report.md
+```
+
+汇总 FPS 为各轮总计时帧数除以总耗时。平均峰值显存取各轮正式计时窗口的进程显存峰值均值，单位为 MiB。若任一轮缺少窗口内的显存采样，该轮及汇总行的显存列显示 `—`。这些数值可从本端独立读取。
 
 ### 使用已采集的 Newton 数据直接生成比较报告
 

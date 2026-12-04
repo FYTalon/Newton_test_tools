@@ -71,6 +71,34 @@ class TaskLayoutTests(unittest.TestCase):
         )
 
     @patch("newton_test_tools.runner._run_adapter", performance_worker)
+    def test_performance_summary_sits_above_trials_and_is_sealed(self):
+        with TemporaryDirectory() as tmp:
+            for role, count in (("reference", 1), ("candidate", 3)):
+                capture = Path(tmp) / role
+                self.command(
+                    "run",
+                    f"--{role}",
+                    "fixture",
+                    "--suite",
+                    "cases/regular6.json",
+                    "--case",
+                    "basic_shapes",
+                    "--output",
+                    capture,
+                    "--mode",
+                    "performance",
+                    "--performance-repetitions",
+                    str(count),
+                )
+                side = capture / "cases" / "basic_shapes" / "performance" / role
+                report = side / "report.md"
+                self.assertIn(f"| 汇总 | {500 * count} | {count:.6f} | 500.00 |", report.read_text())
+                raw = side if count == 1 else side / "run-3"
+                self.assertTrue((raw / "gpu-memory.json").is_file())
+                self.assertIn(report.relative_to(capture).as_posix(), read_json(capture / "hashes.json"))
+                self.command("verify", capture)
+
+    @patch("newton_test_tools.runner._run_adapter", performance_worker)
     def test_default_layout_and_verified_comparison(self):
         with TemporaryDirectory() as tmp:
             root = Path(tmp)
