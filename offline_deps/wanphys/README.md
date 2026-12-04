@@ -41,7 +41,7 @@ python3 offline_deps/wanphys/setup.py build \
 ../wanphys-env/bin/python -I ../wanphys-env/run.py check
 ```
 
-此时输出 `configured: false` 是正常结果；WanPhys 尚未部署。运行环境包含 Warp 1.17.0、warp-nn 0.3.1、MuJoCo / MuJoCo-Warp 3.12.0 等，完整版本和原件哈希见依赖清单。候选环境内的 Newton wheel 用于既有查看器依赖，机构参考端仍使用自己的 Newton。
+此时输出 `configured: false` 是正常结果；WanPhys 尚未部署。运行环境包含 Warp 1.17.0、warp-nn 0.3.1、MuJoCo / MuJoCo-Warp 3.12.0 等，完整版本和原件哈希见依赖清单。候选环境不安装 Newton 引擎；`newton-usd-schemas` 是独立的 USD 资产 schema 包，继续保留。源码须提供 WanPhys 自有的 `ViewerNull`，图形查看器不属于此无界面环境。机构参考端保持独立。
 
 ## 2. 复制到断网机器的材料
 
@@ -82,6 +82,8 @@ python3 -m zipfile -e WanPhys_source.zip /data/wanphys_eval
 
 日志在环境的 `build/` 下：`build-request.json` 记录启动命令，`commands.json` 和各组件日志由源码构建脚本生成，`native-runtime.json` 记录实际编译产物及运行绑定。编译失败时查看对应日志，补齐现场工具链后，使用已解压的同一源码目录重新执行 `configure`。
 
+运行时继承机器或第三方提供的线程设置，脚本不设置 `OMP_NUM_THREADS`、`OPENBLAS_NUM_THREADS` 等线程数；未设置时保持未设置。只绑定代码、资产、工具、原生扩展缓存和已校验的共享库位置，不设置额外的 CUDA、Warp 或绘图调优变量。
+
 独立复查：
 
 ```bash
@@ -121,6 +123,10 @@ python3 -m zipfile -e WanPhys_source.zip /data/wanphys_eval
 
 主程序追加标准 `--request` 和 `--output`。Python 每次启动自动读取现场配置，不依赖登录终端中的 export；无需向系统 Python 安装 WanPhys 或依赖 pip 中碰巧存在的工具版本。
 
+每个采集目录只保存一份 `deployment/wanphys.json`，记录相关环境变量的最终值（未设置记为 null）、现有构建记录、实际库路径及 SHA-256。构建日志只复制一次到 `deployment/build-logs/`；每轮报告记录这份配置的相对路径和哈希。不导出整个环境变量表、虚拟环境或完整运行缓存，不在性能计时段做记录和文件哈希。
+
+这份部署记录供检测方核验和归档，公开报告可引用其哈希；它不要求把源码包内的具体构建配方发布到公共仓库。
+
 ## 5. 源码包提供方的接口
 
 公共仓库只放部署脚本与依赖清单，不放引擎源码、资产、库或具体实现的构建配方。源码包由引擎方单独交付，`runtime.json` 位于包根目录或唯一一层顶级目录，例如：
@@ -136,4 +142,29 @@ python3 -m zipfile -e WanPhys_source.zip /data/wanphys_eval
 
 `python_path` 下有 `wanphys/__init__.py`；资产包含真实文件，不使用未解析的 Git LFS 指针。`build_script` 接收 `--source`、`--environment`、`--build`、`--cuda-home`、`--architectures`、`--jobs`、`--output-manifest`，只用已交付源码、依赖和现场编译器构建，不联网、不调用 uv。
 
-构建脚本输出 `sim-bench-native-runtime-v1` JSON，包含 `artifacts`（每项 `path` 与 `sha256`），以及按需提供的 `environment`、`cache_files`。运行环境变量支持 `${SUBMISSION}`、`${BUILD}`、`${CACHE}`；缓存源路径相对构建清单目录，目标路径相对环境的 `cache/`，并提供 `sha256`、可选的 `python_tag`。具体实现细节保留在私有源码提交包内。
+构建脚本输出 `sim-bench-native-runtime-v1` JSON，包含 `artifacts`（每项 `path` 与 `sha256`）。兼容的 `environment` 字段仅能声明以 `_LIBRARY` 结尾的共享库定位变量，值必须指向本次已登记且哈希一致的 `.so`；普通环境变量一律拒绝。路径支持 `${SUBMISSION}`、`${BUILD}`、`${CACHE}`。`cache_files` 只允许安装这次构建登记的产物，在 `configure` 时处理一次。
+
+配置后写出 `sim-bench-native-runtime-v2`，以 `libraries` 和 `installed_files` 记录实际库及安装结果，删除通用环境注入和启动复制指令。Python 启动时核对这些文件的哈希，不再自动修复或复制丢失的缓存文件；缺失或被改动时需重新 `configure`。具体实现和编译配方保留在源码提交包内。
+
+## 6. 更新已经创建的候选环境
+
+这部分仅用于采用新版无界面源码的后续部署，不应用到当天冻结的旧测试环境。已有依赖可复用，但只拉取工具不会更新虚拟环境内的启动模块。
+
+如果旧候选环境仍安装了 Newton，先用该候选 Python 移除它：
+
+```bash
+/data/wanphys_eval/wanphys-env/bin/python -I -m pip uninstall -y newton
+```
+
+然后用**系统 Python**执行新版工具的配置脚本。它先同步环境内的管理脚本，再现场构建和配置；使用系统 Python 避免旧 `.pth` 在迁移前覆盖第三方线程设置。
+
+```bash
+python3 /data/wanphys_eval/Newton_test_tools/offline_deps/wanphys/setup.py configure \
+  --env /data/wanphys_eval/wanphys-env \
+  --submission /data/wanphys_eval/WanPhys_source \
+  --tools-root /data/wanphys_eval/Newton_test_tools \
+  --cuda-home /usr/local/cuda-12.8 \
+  --jobs 2
+```
+
+升级时仅从原依赖记录中去掉 Newton 引擎一项，其他原件的版本和哈希保留。更新后的检查会拒绝含 Newton 引擎包或仍依赖其查看器的候选环境。此操作只用于 WanPhys 候选环境。

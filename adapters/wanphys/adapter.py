@@ -16,10 +16,12 @@ from typing import Any
 import mujoco
 import wanphys
 import warp as wp
-from newton_test_tools import Trial
-from newton_test_tools.protocol import read_json
 from wanphys.rigid import SolverXPBD
 
+from newton_test_tools import Trial
+from newton_test_tools.protocol import read_json
+
+from .deployment import capture_deployment
 from .snapshot import COLLIDE_SHAPES, RigidReader
 
 _SCENES = Path(__file__).with_name("scenes.json")
@@ -168,6 +170,7 @@ def prepare_trial(request: dict[str, Any], *, output: Path) -> Iterator[Trial]:
         from .extended import prepare_trial as prepare_extended
 
         with prepare_extended(request, output=output) as trial:
+            trial.runtime["deployment"] = capture_deployment(output)
             yield trial
         return
     case = request["case"]
@@ -190,7 +193,9 @@ def prepare_trial(request: dict[str, Any], *, output: Path) -> Iterator[Trial]:
     }
     scene, parsed = create_scene(argv)
     try:
-        yield _adapt_scene(scene, parsed, spec, request, provenance)
+        trial = _adapt_scene(scene, parsed, spec, request, provenance)
+        trial.runtime["deployment"] = capture_deployment(output)
+        yield trial
     finally:
         scene.viewer.close()
     if hashlib.sha256(script.read_bytes()).hexdigest() != script_sha:

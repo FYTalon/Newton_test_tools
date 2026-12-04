@@ -7,6 +7,7 @@ import csv
 import hashlib
 import importlib
 import importlib.metadata
+import importlib.util
 import json
 import os
 import platform
@@ -27,6 +28,7 @@ SCRIPT: Path = Path(__file__).resolve()
 FORMAT: str = "wanphys-eval-environment-v2"
 PAYLOAD_FORMAT: str = "sim-bench-engine-source-v1"
 EXCLUDED: set[str] = {".git", ".venv", "__pycache__", ".ruff_cache", "downloads", "runs", "outputs"}
+NATIVE_FORMAT: str = "sim-bench-native-runtime-v2"
 
 
 def sha256(path: Path) -> str:
@@ -193,22 +195,15 @@ def bootstrap(prefix: Path | None = None) -> tuple[Path, Path, dict] | None:
     state = read_json(state_file)
     if state["format"] != FORMAT:
         raise ValueError("Unsupported environment format")
-    os.environ.update(
-        XDG_CACHE_HOME=str(prefix / "cache"),
-        WARP_CACHE_PATH=str(prefix / "cache/warp"),
-        CUDA_CACHE_PATH=str(prefix / "cache/cuda"),
-        MPLCONFIGDIR=str(prefix / "cache/matplotlib"),
-        MPLBACKEND="Agg",
-        OMP_NUM_THREADS="1",
-        OPENBLAS_NUM_THREADS="1",
-    )
-    os.environ["PATH"] = str(prefix / "bin") + os.pathsep + os.environ.get("PATH", "/usr/bin:/bin")
     if not state.get("configured"):
         return None
     manifest = (prefix / state["submission_manifest"]).resolve()
     root, config = manifest.parent, read_json(manifest)
     native_manifest = child(prefix, state["native_manifest"])
     native = read_json(native_manifest)
+    if native.get("format") != NATIVE_FORMAT:
+        raise ValueError("Run configure from the current tool checkout with system Python to update this environment")
+    _verify_native(prefix, root, native)
     tools = Path(state["tools_root"])
     tools = tools if tools.is_absolute() else prefix / tools
     if not (tools / "src/newton_test_tools/cli.py").is_file():
@@ -219,33 +214,112 @@ def bootstrap(prefix: Path | None = None) -> tuple[Path, Path, dict] | None:
         NEWTON_TEST_TOOLS_ROOT=str(tools),
         PYTHONPATH=os.pathsep.join(paths),
         WANPHYS_ASSET_PATH=str(child(root, config["asset_path"])),
+        XDG_CACHE_HOME=str(prefix / "cache"),
     )
+    for key, value in native.get("libraries", {}).items():
+        os.environ[key] = str(_native_path(prefix, root, value))
+    return prefix, tools, config
+
+
+def _native_path(prefix: Path, root: Path, value: str) -> Path:
+    for token, directory in (("${SUBMISSION}", root), ("${BUILD}", prefix / "build"), ("${CACHE}", prefix / "cache")):
+        value = value.replace(token, str(directory))
+    path = Path(value)
+    if not path.is_absolute() or "${" in value:
+        raise ValueError("Native library records require resolved absolute paths")
+    return path.resolve()
+
+
+def _portable_native_path(prefix: Path, root: Path, path: Path) -> str:
+    path = path.resolve()
+    for token, directory in (("${BUILD}", prefix / "build"), ("${CACHE}", prefix / "cache"), ("${SUBMISSION}", root)):
+        if path.is_relative_to(directory.resolve()):
+            return token + "/" + path.relative_to(directory.resolve()).as_posix()
+    raise ValueError("Native files must belong to this source package, build or cache directory")
+
+
+def _verify_native(prefix: Path, root: Path, native: dict) -> None:
+    artifacts = {}
+    for item in [*native["artifacts"], *native.get("installed_files", [])]:
+        path = _native_path(prefix, root, item["path"])
+        if not path.is_file() or sha256(path) != item["sha256"]:
+            raise ValueError(f"Native file changed or is missing; rerun onsite configure: {path}")
+        artifacts[path] = item["sha256"]
+    for key, value in native.get("libraries", {}).items():
+        path = _native_path(prefix, root, value)
+        if re.fullmatch(r"[A-Z][A-Z0-9_]*_LIBRARY", key) is None or path.suffix != ".so" or path not in artifacts:
+            raise ValueError("Only declared and hashed native shared-library locations may be configured")
+    if native.get("environment") or native.get("cache_files"):
+        raise ValueError("Generic environment injection and startup cache copying are unsupported")
+
+
+def _install_native(prefix: Path, root: Path, native: dict) -> dict:
+    libraries = {}
+    artifacts = []
+    for item in native["artifacts"]:
+        path = Path(item["path"]).resolve()
+        if sha256(path) != item["sha256"]:
+            raise ValueError("An onsite native artifact differs from its build record")
+        artifacts.append({**item, "path": _portable_native_path(prefix, root, path)})
+    declared = {_native_path(prefix, root, item["path"]) for item in artifacts}
     for key, value in native.get("environment", {}).items():
-        if key in {"PATH", "PYTHONPATH", "PYTHONHOME", "VIRTUAL_ENV", "NEWTON_TEST_TOOLS_ROOT"}:
-            raise ValueError(f"Reserved runtime environment key: {key}")
-        os.environ[key] = (
-            str(value)
-            .replace("${SUBMISSION}", str(root))
-            .replace("${BUILD}", str(native_manifest.parent))
-            .replace("${CACHE}", str(prefix / "cache"))
-        )
+        path = _native_path(prefix, root, str(value))
+        if re.fullmatch(r"[A-Z][A-Z0-9_]*_LIBRARY", key) is None or path.suffix != ".so" or path not in declared:
+            raise ValueError(
+                "Build scripts may declare native shared-library locations, not arbitrary environment keys"
+            )
+        libraries[key] = _portable_native_path(prefix, root, path)
+    installed = []
     tag = f"cp{sys.version_info.major}{sys.version_info.minor}"
     for item in native.get("cache_files", []):
         if item.get("python_tag", tag) != tag:
-            raise ValueError("The engine's native extension needs a matching Python ABI")
-        source = child(native_manifest.parent, item["source"])
+            raise ValueError("The native extension requires a matching Python ABI")
+        source = child(prefix / "build", item["source"])
+        if source.resolve() not in declared or sha256(source) != item["sha256"]:
+            raise ValueError("Only artifacts compiled by this onsite build may be installed")
         destination = child(prefix / "cache", item["destination"])
-        if not destination.exists():
-            if sha256(source) != item["sha256"]:
-                raise ValueError(f"Native input checksum mismatch: {source.name}")
-            destination.parent.mkdir(parents=True, exist_ok=True)
-            shutil.copy2(source, destination)
-    return prefix, tools, config
+        destination.parent.mkdir(parents=True, exist_ok=True)
+        shutil.copy2(source, destination)
+        installed.append({"path": _portable_native_path(prefix, root, destination), "sha256": item["sha256"]})
+    result = {
+        key: value for key, value in native.items()
+        if key not in ("format", "environment", "cache_files", "artifacts")
+    }
+    result.update(format=NATIVE_FORMAT, libraries=libraries, artifacts=artifacts, installed_files=installed)
+    _verify_native(prefix, root, result)
+    return result
+
+
+def _install_manager(prefix: Path) -> None:
+    state_file = prefix / "evaluation-environment.json"
+    state = read_json(state_file)
+    state["configured"] = False
+    manifest = prefix / "dependencies.tsv"
+    rows = load_inputs(manifest)
+    if any(row["name"].lower() == "newton" for row in rows):
+        rows = [row for row in rows if row["name"].lower() != "newton"]
+        with manifest.open("w", newline="") as stream:
+            writer = csv.DictWriter(stream, fieldnames=list(rows[0]), delimiter="\t", lineterminator="\n")
+            writer.writeheader()
+            writer.writerows(rows)
+        lock = prefix / "requirements.lock"
+        if lock.is_file():
+            lock.write_text("\n".join(
+                f"{row['name']}=={row['version']} --hash=sha256:{row['sha256']}"
+                for row in rows if row["filename"].endswith(".whl")
+            ) + "\n")
+        state["dependency_manifest_sha256"] = sha256(manifest)
+    write_json(state_file, state)
+    for target in (prefix / "run.py", prefix / "lib/python3.11/site-packages/_wanphys_eval_environment.py"):
+        if target.resolve() != SCRIPT:
+            shutil.copy2(SCRIPT, target)
 
 
 def check(prefix: Path, gpu: bool) -> dict:
     configured = bootstrap(prefix)
     tools = configured[1] if configured is not None else None
+    if importlib.util.find_spec("newton") is not None:
+        raise ValueError("This headless WanPhys environment must not contain the Newton engine package")
     versions = {}
     for row in load_inputs(prefix / "dependencies.tsv"):
         if not row["filename"].endswith(".whl"):
@@ -257,10 +331,21 @@ def check(prefix: Path, gpu: bool) -> dict:
     modules = {}
     names = ("warp", "warp_nn", "mujoco", "mujoco_warp", "pxr.Usd", "onnx", "pybind11", "cmake", "ninja")
     if configured is not None:
-        names += ("wanphys", "newton_test_tools")
+        names += ("wanphys", "wanphys.examples", "wanphys.viewer", "newton_test_tools")
     for name in names:
-        module = importlib.import_module(name)
+        try:
+            module = importlib.import_module(name)
+        except ModuleNotFoundError as error:
+            if error.name == "newton" or str(error.name).startswith("newton."):
+                raise ValueError(
+                    "Deploy Newton-free headless WanPhys source before configuring this environment"
+                ) from error
+            raise
         modules[name] = str(module.__file__)
+    if configured is not None:
+        viewer = importlib.import_module("wanphys.viewer")
+        if not viewer.ViewerNull.__module__.startswith("wanphys."):
+            raise ValueError("Deploy WanPhys source with its native headless viewer before using this environment")
     if tools is not None and not Path(modules["newton_test_tools"]).resolve().is_relative_to(tools.resolve()):
         raise ValueError("An older installed evaluator shadowed the selected checkout")
     import warp as wp
@@ -430,9 +515,8 @@ def configure(prefix: Path, args: argparse.Namespace) -> None:
     native = read_json(native_manifest)
     if native.get("format") != "sim-bench-native-runtime-v1" or not native.get("artifacts"):
         raise ValueError("The onsite build did not report its native artifacts")
-    for artifact in native["artifacts"]:
-        if sha256(Path(artifact["path"])) != artifact["sha256"]:
-            raise ValueError("An onsite native artifact differs from its build record")
+    native = _install_native(prefix, root, native)
+    write_json(native_manifest, native)
     bindings = prefix / "bindings"
     bindings.mkdir(exist_ok=True)
     link = bindings / "wanphys"
@@ -556,6 +640,7 @@ def main() -> None:
         elif args.command == "pack":
             pack(prefix, args.output)
         elif args.command == "configure":
+            _install_manager(prefix)
             execute(
                 prefix,
                 "configure",
