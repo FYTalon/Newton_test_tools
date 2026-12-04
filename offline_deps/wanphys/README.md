@@ -8,6 +8,21 @@
 
 在 Linux x86_64 上操作，系统与断网机器相容。准备机需要 Python 3.10 以上、网络和磁盘空间，不需要 GPU、uv 或 CUDA 编译器。
 
+Windows x86_64 笔记本可通过 WSL2 Ubuntu 创建同样的 Linux 环境包，不需要另找 Linux 电脑。在管理员 PowerShell 中安装：
+
+```powershell
+wsl --install --web-download -d Ubuntu-22.04
+```
+
+按提示重启；首次进入 Ubuntu 后设置 Linux 用户名和密码。后续命令在 Ubuntu 窗口执行。先安装准备阶段所需系统包：
+
+```bash
+sudo apt-get update
+sudo apt-get install -y python3 ca-certificates libgomp1 libgl1 libegl1
+```
+
+将公共工具源码放在 Ubuntu 的 home 目录，再执行下面的 `build`。生成环境与 `.tar.gz` 后，将压缩包和 `.sha256` 原文件复制到 Windows 文件夹或移动磁盘；无需复制整个 WSL。不要用原生 Windows Python 创建环境或解压、重打包其中的 Linux 文件。安装与文件操作见 [Microsoft WSL 说明](https://learn.microsoft.com/en-us/windows/wsl/install)和[文件系统说明](https://learn.microsoft.com/en-us/windows/wsl/filesystems)。
+
 克隆公共工具并进入仓库根目录，执行：
 
 ```bash

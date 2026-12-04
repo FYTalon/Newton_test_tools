@@ -19,9 +19,11 @@
 | 1-9 流体溃坝 | `implicit_mpm_dam_break` | 隐式 MPM | 1 | 2 |
 | 1-10 流固耦合 V1 | `implicit_mpm_water_dam_single_box` | 隐式 MPM | 1 | 1 |
 | 1-10 流固耦合 V2 | `fluid_grid_mpm_single_box` | MLS-MPM | 1 | 1 |
-| 1-11 TG 涡 | `fluid_grid_taylor_green` | 自选 | 1 | 6 |
+| 1-11 TG 涡 | `fluid_grid_taylor_green` | 自选 | 1 | 3 |
 
-求解器实现名称、边界类型和每帧子步数以各引擎实际运行的场景清单为准。
+上表采用常规清单与 WanPhys 的扩展清单。NovaPhy 的扩展参数单独保存在 [novaphy_extended.json](cases/novaphy_extended.json)。求解器实现名称、边界类型和每帧子步数以各引擎实际运行的场景清单为准。
+
+WanPhys 的 TG 涡每帧推进 `0.005`（`1/200`），每帧 3 子步，单子步仍为 `1/600`；精度与性能各运行 4000 帧，覆盖无量纲时间 `0..20`。精度采样间隔固定为 `0.01`，与仿真帧间隔分开配置。
 
 | 场景 | 模式 | 确定性 | 场景级 graph | 每例每端默认运行 |
 | --- | --- | --- | --- | --- |
@@ -33,7 +35,7 @@
 | 纯溃坝 | 精度 / 性能 | 关 | 关 | 精度 600 帧，1 次；性能预热 5 帧后计时 600 帧，3 次 |
 | 流固耦合 V1、V2 | 精度 | 开 | 关 | 各 600 帧，1 次 |
 | 流固耦合 V1、V2 | 性能 | 关 | 关 | 各预热 5 帧后计时 600 帧，3 次 |
-| TG 涡 | 精度 / 性能 | 关 | 关 | 精度运行 1 次；性能预热 5 帧后计时，独立运行 3 次；帧数见场景清单 |
+| WanPhys TG 涡 | 精度 / 性能 | 关 | 关 | 精度 4000 帧、1 次；性能预热 5 帧后计时 4000 帧、3 次 |
 
 精度按完整轨迹计算碰撞形状对误差 `x_C`、动力学响应误差 `x_D` 和运动学误差 `x_K`，总误差 `x` 取三项的最大值。`x_K` 包含质心位置、姿态测地角、质心线速度和角速度。位置及速度使用清单的 `kinematic_scales`，姿态使用测地角除以 π。可用 `--repetitions` 单独诊断重复性。[计算口径](docs/adapter.md#精度数据)
 
@@ -101,7 +103,7 @@ python run.py run --engine wanphys
 
 正式流程为：先独立采集 Newton，交第三方封存；两家分别采集本方引擎，并共用这份 Newton 数据；最后由第三方统一算分。
 
-参赛引擎运行时增加 `--reference-data`，指定 Newton 数据根目录：
+如需采集结束后直接生成比较报告，可增加可选参数 `--reference-data`，指定 Newton 数据根目录：
 
 ```bash
 python run.py run --engine wanphys --reference-data /data/reference/newton --output runs/wanphys
@@ -155,7 +157,7 @@ python run.py run --engine wanphys \
 | `implicit_mpm_dam_break` | 初态及 600 帧，1 次 | `x_F` 取逐粒子、逐帧的位置与线速度归一化 L2 误差最大值 |
 | `implicit_mpm_water_dam_single_box` | 600 帧，1 次 | 共同有效格的底面平均压强累计归一化误差，以及立方体质心有效帧平均相对误差 |
 | `fluid_grid_mpm_single_box` | 600 帧，1 次 | 相对初始 CIC 有效体积的逐帧有符号损失均值 |
-| `fluid_grid_taylor_green` | 推进至规定终点，按无量纲间隔 0.01 选择最近帧采样，1 次 | 动能和耗散率相对 L2 误差，再对两者等权平均 |
+| `fluid_grid_taylor_green` | WanPhys 运行 4000 帧至 t*=20，每帧 0.005、3 子步；按无量纲间隔 0.01 采样，1 次 | 动能和耗散率相对 L2 误差，再对两者等权平均 |
 
 扩展套件默认每组性能测三次，十万自由度场景每次计时 500 帧，溃坝和流固耦合计时 600 帧，TG 涡按场景清单计时。性能采用同步墙钟计时。十万自由度场景关闭确定性，精度关闭 graph，性能开启 graph。
 

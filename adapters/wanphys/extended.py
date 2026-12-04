@@ -138,16 +138,24 @@ def prepare_trial(request: dict[str, Any], *, output: Path) -> Iterator[Trial]:
         if protocol["deterministic"]:
             raise ValueError("Taylor–Green uses the default Warp mode")
         options = module.TgvRunOptions(
-            num_frames=frames, benchmark_only=not accuracy, cuda_graph=protocol["graph"], quiet=True
+            num_frames=frames,
+            frame_interval=case["frame_dt_seconds"],
+            benchmark_only=not accuracy,
+            cuda_graph=protocol["graph"],
+            quiet=True,
         )
         scene = module.create_tgv_scene(options)
         device, dt, substeps = scene.device, scene.frame_interval, scene.steps_per_frame
         counts = _counts(None, 0)
         if accuracy:
+
+            def sample_tgv() -> dict[str, float]:
+                return {"energy": scene.read_energy(), "t_star": scene.completed * scene.settings["dt_reference"]}
+
             capture = Diagnostic(
                 lambda: {"grid_size": options.grid_size, "reynolds": options.reynolds},
-                lambda: {"energy": scene.read_energy()},
-                frame=lambda: {"energy": scene.read_energy()},
+                sample_tgv,
+                frame=sample_tgv,
             )
     else:
         if kind == "volume":
@@ -212,7 +220,7 @@ def prepare_trial(request: dict[str, Any], *, output: Path) -> Iterator[Trial]:
                 runtime,
                 scene.step,
                 lambda: wp.synchronize_device(device),
-                warp_graphs=(lambda: (scene.graph,)) if graph is not None else None,
+                warp_graphs=(lambda: scene.graphs if kind == "tgv" else (scene.graph,)) if graph is not None else None,
                 diagnostic=capture,
             )
     finally:
