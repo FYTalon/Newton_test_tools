@@ -170,6 +170,8 @@ newton-test verify /data/results/comparison-run1/extended
 
 `verify DIR` 不需要 `--engine`、`--reference` 或 `--candidate`。兼容旧环境转发入口误加的 `run verify DIR`，效果与直接 `verify DIR` 相同，不进入仿真运行模式。
 
+十万自由度物理指标的报告同时列出参评端与 Newton 的实际值、多次试验均值及计分状态。Newton 分量不大于 `0.001` 时按现有规则排除，比值列显示 `—`，实际穿透深度和负法向力仍显示测得值；真实零值与数据缺失分别标注。旧采集数据可用上述 `compare-runs` 生成新的报告，无需重新仿真。
+
 正式运行使用清单规定的步长、帧数和轮次。单独运行某项时加 `--case 场景ID` 并指定一个新输出目录。只检查接入时可附加 `--frames 5 --repetitions 1 --performance-frames 150 --performance-repetitions 1`。多卡机器可将 `CUDA_VISIBLE_DEVICES` 设为目标 GPU 的 UUID，并在 `run` 命令中传 `--gpu "$CUDA_VISIBLE_DEVICES"`。各端应使用约定的同型号设备和设置。
 
 ### 交付哪些文件

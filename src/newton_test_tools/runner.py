@@ -498,13 +498,12 @@ def _markdown(report: dict[str, Any]) -> str:
                 "各版本显存见表。"
             )
         lines.append("| " + " | ".join(cells) + " |")
-    extended = [row for row in report["cases"] if "metric" in row.get("accuracy", {})]
+    extended = [row for row in report["cases"] if row.get("accuracy", {}).get("metric") not in (None, "conservation")]
     if extended:
         lines.extend(["", "| 扩展场景 | 精度指标 |", "| --- | --- |"])
         for row in extended:
             result = row["accuracy"]
             fields = {
-                "conservation": result.get("ratios"),
                 "particles": {key: result[key] for key in ("x_F", "x_p", "x_v")}
                 if "x_F" in result
                 else result.get("max_relative_rms"),
@@ -526,6 +525,50 @@ def _markdown(report: dict[str, Any]) -> str:
             }[result["metric"]]
             metrics = "，".join(f"{key}={number(value)}" for key, value in fields.items())
             lines.append(f"| {row['case']} | {metrics} |")
+    conservation = [row for row in report["cases"] if row.get("accuracy", {}).get("metric") == "conservation"]
+    if conservation:
+        lines.extend(
+            [
+                "",
+                "## 十万自由度物理指标",
+                "",
+                "列出双方归一化指标；穿透深度和负法向力的括号内同时列出物理量。多次试验使用各端指标均值。"
+                "Newton 基准不大于记录阈值的分量按规则排除，比值列显示 —；实际值仍保留，排除不代表数据缺失。",
+                "",
+                "| 场景 | 指标 | 参评引擎 | Newton | 参评 / Newton | 计分状态 |",
+                "| --- | --- | ---: | ---: | ---: | --- |",
+            ]
+        )
+        for row in conservation:
+            result = row["accuracy"]
+            values = result.get("trial_means") or result
+            scales = result.get("reference_scales", {})
+            floor = result.get("newton_denominator_floor")
+            for field, ratio in result["ratios"].items():
+                actual, expected = (values[role].get(field) for role in ("candidate", "reference"))
+                cells = [number(actual), number(expected)]
+                scale, unit = {
+                    "mean_penetration_over_length": (scales.get("L"), "m"),
+                    "negative_normal_peak_over_force": (scales.get("F_ref"), "N"),
+                }.get(field, (None, None))
+                if scale is not None:
+                    cells = [
+                        text + f"（{number(value * scale)} {unit}）" if value is not None else text
+                        for text, value in zip(cells, (actual, expected), strict=True)
+                    ]
+                if expected is None:
+                    status = "数据缺失或无有效采样阶段"
+                elif floor is not None and abs(expected) <= floor:
+                    status = f"排除：Newton ≤ {number(floor)}"
+                elif actual is None:
+                    status = "数据缺失或无有效采样阶段"
+                else:
+                    status = "参与计分" if ratio is not None else "比值未定义"
+                lines.append(
+                    "| "
+                    + " | ".join((row["case"], field, *cells, number(ratio) if ratio is not None else "—", status))
+                    + " |"
+                )
     if notes:
         lines.extend(["", *notes])
     return "\n".join(lines) + "\n"
