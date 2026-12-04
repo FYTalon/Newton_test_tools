@@ -24,7 +24,7 @@ uv pip install --python .venv/bin/python \
 ```sh
 PYTHONPATH="src${PYTHONPATH:+:$PYTHONPATH}" python -m newton_test_tools run --engine newton --case basic_shapes \
   --frames 5 --repetitions 1 --performance-frames 150 --performance-repetitions 1 --output runs/newton-smoke
-PYTHONPATH="src${PYTHONPATH:+:$PYTHONPATH}" python -m newton_test_tools verify runs/newton-smoke/regular
+PYTHONPATH="src${PYTHONPATH:+:$PYTHONPATH}" python -m newton_test_tools verify runs/newton-smoke/task1
 ```
 
 正式采集使用清单的默认帧数和重复次数。每轮常规刚体的 `trajectory.json` 含本端刚体与形状标识。

@@ -164,8 +164,8 @@ S_TG = 0                                 E >= 0.40
 现场单端采集完成后，向比赛方提交完整的原始数据目录。下列 `score-reports` 命令读取已有的配对比较报告。
 
 ```sh
-newton-test score-reports --team team_a runs/team-a-regular --team team_a runs/team-a-extended \
-  --team team_b runs/team-b-regular --team team_b runs/team-b-extended --output scores.json
+newton-test score-reports --team team_a runs/team-a-comparison \
+  --team team_b runs/team-b-comparison --output scores.json
 ```
 
 同一团队可指定多个结果目录；每个场景只能提供一份结果。输出保留源报告位置、计时与显存的逐轮信息和失败原因。运行帧数、轮次或确定性开关与场景配置不符时，对应得分为待定。常规刚体与十万自由度场景还校验 CUDA Graph 模式。缺少另一家结果时，依赖 `H` 的性能分为待定。

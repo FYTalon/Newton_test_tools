@@ -37,8 +37,7 @@ PYTHONPATH="src${PYTHONPATH:+:$PYTHONPATH}" python -m newton_test_tools run --en
 要复核这批数据，在同一目录执行。
 
 ```sh
-PYTHONPATH="src${PYTHONPATH:+:$PYTHONPATH}" python -m newton_test_tools verify runs/novaphy/regular
-PYTHONPATH="src${PYTHONPATH:+:$PYTHONPATH}" python -m newton_test_tools verify runs/novaphy/extended
+PYTHONPATH="src${PYTHONPATH:+:$PYTHONPATH}" python -m newton_test_tools verify runs/novaphy
 ```
 
 正式测试使用清单规定的完整帧数与独立轮次。缩短帧数的运行仅用于检查接入流程。
