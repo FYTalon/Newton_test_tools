@@ -7,7 +7,7 @@ name = "newton-test-tools"
 version = "0.1.0"
 description = "Common accuracy and performance benchmarks for simulation engines"
 requires-python = ">=3.10"
-dependencies = ["numpy>=1.26", "nvidia-ml-py>=12"]
+dependencies = ["numpy>=1.26", "nvidia-ml-py>=12", "psutil>=5.9"]
 
 [project.scripts]
 newton-test = "newton_test_tools.cli:main"
