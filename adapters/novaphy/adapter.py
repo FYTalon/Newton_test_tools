@@ -8,7 +8,7 @@ import hashlib
 import json
 import sys
 from collections.abc import Callable, Iterator
-from contextlib import contextmanager, nullcontext
+from contextlib import ExitStack, contextmanager, nullcontext
 from functools import partial
 from importlib import import_module
 from pathlib import Path
@@ -215,7 +215,7 @@ def prepare_trial(request: dict[str, Any], *, output: Path) -> Iterator[Trial]:
         nullcontext(_create_robot(case, settings, frames, spec))
         if is_robot else _xpbd_scene(case, settings, frames, spec)
     )
-    with context as (scene, example, arguments):
+    with context as (scene, example, arguments), ExitStack() as stack:
         model = scene.model
         expected_solver = novaphy.solvers.SolverMuJoCo if is_robot else novaphy.solvers.SolverXPBD
         if model.device != novaphy.Device.cuda(0) or type(scene.solver) is not expected_solver:
@@ -255,6 +255,10 @@ def prepare_trial(request: dict[str, Any], *, output: Path) -> Iterator[Trial]:
         }
         reader = None
         if accuracy:
+            if is_robot:
+                from .substeps import monitor_constraint_capacity
+
+                stack.enter_context(monitor_constraint_capacity(scene.solver))
             runtime["contact_stage"] = "end_of_frame"
             reader = RigidReader(
                 scene, shape_flags, mujoco=is_robot, shape_names_by_body=spec.get("shape_names_by_body", {}),

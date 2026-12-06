@@ -22,6 +22,33 @@ def check_overflow(pipeline):
             raise ValueError(f"NovaPhy collision {kind} buffer overflow")
 
 
+def check_constraint_capacity(solver, substep):
+    capacity = solver.settings.njmax
+    if capacity is None:
+        return
+    counts = solver.diagnostics.nefc.numpy()
+    world = int(counts.argmax())
+    requested = int(counts[world])
+    if requested >= capacity:
+        raise ValueError(
+            f"NovaPhy constraint row capacity reached or exceeded at substep {substep}, "
+            f"world {world}: requested {requested}, capacity {capacity}"
+        )
+
+
+def monitor_constraint_capacity(solver):
+    step = solver.step
+    substep = 0
+
+    def monitored(*args, **kwargs):
+        nonlocal substep
+        step(*args, **kwargs)
+        substep += 1
+        check_constraint_capacity(solver, substep)
+
+    return patch.object(solver, "step", monitored)
+
+
 def diagnostics(scene, solver_name, runtime, *, reuse_input_pose=False):
     model, contacts, solver = scene.model, scene.contacts, scene.solver
     mass, flags = array(model.body_mass), array(model.body_flags)
@@ -97,6 +124,8 @@ def diagnostics(scene, solver_name, runtime, *, reuse_input_pose=False):
             input_pose = previous_pose if state_in is previous_state else array(state_in.body_q_array)
             point0, point1 = prefix("point0"), prefix("point1")
             original(state_in, state_out, control, contact_buffer, dt)
+            if solver_name == "mujoco":
+                check_constraint_capacity(solver, runtime["observed_substeps"] + 1)
             if solver_name == "xpbd":
                 solver.update_contacts(contacts)
             elif count:
